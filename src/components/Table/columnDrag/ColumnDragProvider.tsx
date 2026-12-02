@@ -1,444 +1,444 @@
+import type { ClientRect, CollisionDetection, Modifier } from '@dnd-kit/core';
+import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  pointerWithin,
+  useDndContext,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  horizontalListSortingStrategy,
+  SortableContext,
+  sortableKeyboardCoordinates,
+} from '@dnd-kit/sortable';
+import { getEventCoordinates } from '@dnd-kit/utilities';
 import React, {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { unstable_batchedUpdates } from 'react-dom';
 import { lockBodyInteraction } from '../../../utils/bodyInteractionLock';
-import type { ColumnMeta } from '../internal';
-import type { TableColumnKey, TableColumnState } from '../type';
+import { useStyles } from '../style';
+import type {
+  ColumnDropPlacement,
+  TableColumnKey,
+  TableColumnState,
+} from '../types/type';
+import type { ColumnDragTree } from '../util/columns';
 import {
-  getHorizontalScroller,
-  getTableViewport,
-  scrollTableHorizontally,
-} from '../utils/dragPreview';
-import { useColumnMotion } from './useColumnMotion';
+  computeColumnDragMotions,
+  EMPTY_MOTION_MAP,
+  type ColumnDragMotion,
+} from './motion';
 import {
-  captureColumnLayout,
-  mergeVisibleColumnOrder,
-  projectColumnOrder,
-} from './utils';
+  getSameLevelSegmentSiblings,
+  hasAnyValidDropPlacement,
+  isSameLevelSwap,
+  resolveDropIntent,
+  toPublicDragNode,
+  type NormalizedColumnDragOptions,
+  type ResolvedColumnDrop,
+} from './rules';
+import { applyColumnDrop } from './state';
 
-interface ColumnDragContextValue {
-  activeKey: TableColumnKey | null;
-  start: (event: React.PointerEvent<HTMLElement>, key: TableColumnKey) => void;
+/** 非 tree 模式下仅水平换位，将浮层锁定在表头水平导轨上。 */
+const restrictToHorizontalAxis: Modifier = ({ transform }) => ({
+  ...transform,
+  y: 0,
+});
+const HORIZONTAL_MODIFIERS: Modifier[] = [restrictToHorizontalAxis];
+
+/** 跨分组或移入分组（inside）时的视觉落点指示器。 */
+export interface ColumnDropIndicator {
+  key: TableColumnKey;
+  placement: ColumnDropPlacement;
+}
+
+/** 列拖拽运行时上下文（供表头 Hook 读取树索引、规则与落点提示）。 */
+export interface ColumnDragRuntimeValue<RecordType = Record<string, unknown>> {
+  tree: ColumnDragTree<RecordType>;
+  options: NormalizedColumnDragOptions<RecordType>;
+  dropIndicator: ColumnDropIndicator | null;
   consumeClick: () => boolean;
 }
 
-export const ColumnDragContext = React.createContext<ColumnDragContextValue>({
-  activeKey: null,
-  start: () => undefined,
+const EMPTY_TREE: ColumnDragTree<unknown> = {
+  nodes: new Map(),
+  sortableKeys: [],
+};
+
+const DEFAULT_OPTIONS: NormalizedColumnDragOptions<unknown> = {
+  enabled: false,
+  mode: 'same-group',
+  maxDepth: Number.POSITIVE_INFINITY,
+  allowEmptyGroup: false,
+};
+
+export const ColumnDragRuntimeContext = createContext<
+  ColumnDragRuntimeValue<unknown>
+>({
+  tree: EMPTY_TREE,
+  options: DEFAULT_OPTIONS,
+  dropIndicator: null,
   consumeClick: () => false,
 });
 
-interface ColumnDragProviderProps<RecordType> {
+const ColumnMotionContext =
+  createContext<ReadonlyMap<TableColumnKey, ColumnDragMotion>>(
+    EMPTY_MOTION_MAP,
+  );
+
+/** 读取指定列在拖拽期间的实时换位偏移；非拖拽期返回 null，避免冗余样式。 */
+export function useColumnDragMotion(
+  columnKey?: TableColumnKey,
+): ColumnDragMotion | null {
+  const motions = useContext(ColumnMotionContext);
+  if (columnKey === undefined) return null;
+  return motions.get(columnKey) ?? null;
+}
+
+/**
+ * 位于 DndContext 内部的桥接层：
+ * 1. 把实时测得的 `droppableRects` 同步给外层事件回调，用于精确计算三段热区；
+ * 2. 结合当前落点意图计算整列/整组换位偏移，驱动 HeaderCell 与 BodyCell 同步滑动。
+ */
+function ColumnMotionStage<RecordType>({
+  sourceKey,
+  intent,
+  rtl,
+  tree,
+  droppableRectsRef,
+  children,
+}: {
+  sourceKey: TableColumnKey | null;
+  intent: ResolvedColumnDrop<RecordType> | null;
+  rtl: boolean;
+  tree: ColumnDragTree<RecordType>;
+  droppableRectsRef: React.MutableRefObject<Map<string | number, ClientRect>>;
   children: React.ReactNode;
-  enabled: boolean;
-  rootRef: React.RefObject<HTMLElement>;
-  scrollVirtual: (left: number) => void;
-  columns: readonly ColumnMeta<RecordType>[];
-  orderedKeys: readonly TableColumnKey[];
-  committedState: TableColumnState;
-  onPreview: (keys: readonly TableColumnKey[]) => void;
-  onCommit: (keys: readonly TableColumnKey[]) => void;
-  onCancel: () => void;
-}
+}) {
+  const { droppableRects } = useDndContext();
+  droppableRectsRef.current = droppableRects;
 
-/** 原生指针会话；高频坐标放在 ref 中，React 只接收激活列和顺序预览。 */
-interface ActiveDrag {
-  key: TableColumnKey;
-  direction: number;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  scrollLeft: number;
-  lastContentX: number;
-  scrollTop: number;
-  rootLeft: number;
-  rootTop: number;
-  scroller: HTMLElement;
-  horizontalScroller: HTMLElement;
-  order: TableColumnKey[];
-  previewOrder: TableColumnKey[];
-  rects: ReturnType<typeof captureColumnLayout>;
-  fixedKeys: ReadonlySet<TableColumnKey>;
-  activated: boolean;
-  releaseBody?: () => void;
-}
+  const motions = useMemo(
+    () =>
+      computeColumnDragMotions({
+        sourceKey,
+        intent,
+        rtl,
+        tree,
+        droppableRects,
+      }),
+    [intent, droppableRects, rtl, sourceKey, tree],
+  );
 
-const ACTIVATION_DISTANCE = 4;
-const HEADER_DRAG_TOLERANCE = 12;
-
-function isInsideHeader(drag: ActiveDrag, y: number) {
-  const header = drag.rects.get(drag.key);
-  return Boolean(
-    header &&
-      y >= header.top - HEADER_DRAG_TOLERANCE &&
-      y <= header.bottom + HEADER_DRAG_TOLERANCE,
+  return (
+    <ColumnMotionContext.Provider value={motions}>
+      {children}
+    </ColumnMotionContext.Provider>
   );
 }
 
-/** 编排列拖拽会话；布局投影与动画分别交给 utils 和 useColumnMotion。 */
-export default function ColumnDragProvider<RecordType>({
+export interface ColumnDragProviderProps<RecordType = Record<string, unknown>> {
+  children: React.ReactNode;
+  tree: ColumnDragTree<RecordType>;
+  options: NormalizedColumnDragOptions<RecordType>;
+  getCommittedState: () => TableColumnState;
+  onCommitState: (next: TableColumnState) => void;
+}
+
+/**
+ * 列拖拽编排层：
+ * - 统一管理 DndContext、SortableContext、碰撞过滤与三段热区落点解析；
+ * - 同级换位（含父分组整组换位）走实时水平滑动动画；
+ * - 跨分组插入与移入分组（inside）走边线 / 分组框高亮提示；
+ * - 拖拽结束抑制松手后的误触排序点击，取消（Esc）立即恢复原状。
+ */
+export function ColumnDragProvider<RecordType>({
   children,
-  enabled,
-  rootRef,
-  scrollVirtual,
-  columns,
-  orderedKeys,
-  committedState,
-  onPreview,
-  onCommit,
-  onCancel,
+  tree,
+  options,
+  getCommittedState,
+  onCommitState,
 }: ColumnDragProviderProps<RecordType>) {
+  const { styles } = useStyles();
   const [activeKey, setActiveKey] = useState<TableColumnKey | null>(null);
-  const [listening, setListening] = useState(false);
-  const dragRef = useRef<ActiveDrag | null>(null);
+  const [activeLabel, setActiveLabel] = useState<string | null>(null);
+  const [dropIntent, setDropIntent] =
+    useState<ResolvedColumnDrop<RecordType> | null>(null);
+
+  const droppableRectsRef = useRef<Map<string | number, ClientRect>>(new Map());
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const rtlRef = useRef(false);
   const suppressClickRef = useRef(false);
   const clickTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  const scrollFrameRef = useRef<number>();
-  const lastFrameRef = useRef(0);
-  const {
-    start: startMotion,
-    move: moveMotion,
-    captureLayout,
-    cancel: cancelMotion,
-    cancelLayout,
-  } = useColumnMotion(rootRef);
+  const releaseBodyRef = useRef<(() => void) | null>(null);
 
-  // 所有退出路径共用清理：释放滚动帧、页面交互锁和浮层。
-  const clear = useCallback(() => {
-    if (scrollFrameRef.current !== undefined)
-      cancelAnimationFrame(scrollFrameRef.current);
-    scrollFrameRef.current = undefined;
-    lastFrameRef.current = 0;
-    dragRef.current?.releaseBody?.();
-    dragRef.current = null;
-    cancelMotion();
-    setActiveKey(null);
-    setListening(false);
-  }, [cancelMotion]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
 
-  const project = useCallback(
-    (drag: ActiveDrag) => {
-      const startRect = drag.rects.get(drag.key);
-      if (!startRect) return;
-      const pointerDelta = drag.x - drag.startX;
-      moveMotion(drag.x, drag.y);
-      if (!isInsideHeader(drag, drag.y)) return;
+  /**
+   * 碰撞检测两阶段策略：
+   * 1. 先按 `hasAnyValidDropPlacement` 筛出满足硬约束 / mode / canDrop 的合法目标（保留源节点自身）；
+   * 2. 若指针正直接悬停在某个表头格内：仅返回其中合法的目标；若正悬停在被规则禁止的表头上，
+   *    直接返回空数组，防止回退吸附到旁边的其他列造成误换位；
+   * 3. 仅当指针垂直偏离整个表头区域（不在任何表头格内）时，回退到同级兄弟的 `closestCenter`。
+   */
+  const collisionDetection = useCallback<CollisionDetection>(
+    (args) => {
+      const source = tree.nodes.get(String(args.active.id));
+      if (!source) return [];
 
-      // 使用冻结的内容坐标计算投影，滚动时不移动指针浮层。
-      const deltaX =
-        pointerDelta + drag.horizontalScroller.scrollLeft - drag.scrollLeft;
-      const pointerX =
-        drag.x + drag.horizontalScroller.scrollLeft - drag.scrollLeft;
-      const movement = pointerX - drag.lastContentX;
-      drag.lastContentX = pointerX;
-      if (movement === 0) return;
-      const visible = drag.previewOrder.filter((key) => drag.rects.has(key));
-      if (drag.direction === -1) visible.reverse();
-      // 重建当前位置，无需读取动画中的单元格矩形。
-      // 首次交换后，冻结的原始位置已不再对应当前目标。
-      const slots = new Map(drag.rects);
-      // 滚动后开始拖拽时，固定单元格仍保持视口坐标。
-      // 以当前拖拽列作为内容坐标的基准，该列始终为非固定列。
-      const originalVisible = drag.order.filter((key) => drag.rects.has(key));
-      if (drag.direction === -1) originalVisible.reverse();
-      let left =
-        startRect.left -
-        originalVisible
-          .slice(0, originalVisible.indexOf(drag.key))
-          .reduce((width, key) => width + drag.rects.get(key)!.width, 0);
-      visible.forEach((key) => {
-        const rect = drag.rects.get(key)!;
-        slots.set(key, { ...rect, left, right: left + rect.width });
-        left += rect.width;
-      });
-      const projected = projectColumnOrder({
-        order: visible,
-        activeKey: drag.key,
-        startRects: slots,
-        activeRect: {
-          left: pointerX,
-          right: pointerX,
+      const eligibleIds = new Set<TableColumnKey>([source.key]);
+      const eligibleDroppables = args.droppableContainers.filter(
+        (container) => {
+          const targetKey = String(container.id);
+          if (targetKey === source.key) return true;
+          const target = tree.nodes.get(targetKey);
+          const valid =
+            target !== undefined &&
+            hasAnyValidDropPlacement(source, target, tree, options);
+          if (valid) eligibleIds.add(targetKey);
+          return valid;
         },
-        deltaX: deltaX || 1,
-        fixedKeys: drag.fixedKeys,
-      });
-      if (drag.direction === -1) projected.reverse();
-      const next =
-        deltaX === 0
-          ? [...drag.order]
-          : mergeVisibleColumnOrder(drag.order, projected);
-      const indexDelta =
-        next.indexOf(drag.key) - drag.previewOrder.indexOf(drag.key);
-      if (indexDelta * movement * drag.direction < 0) return;
-      if (next.every((key, index) => key === drag.previewOrder[index])) return;
-      captureLayout(
-        new Set(next.filter((key, index) => key !== drag.previewOrder[index])),
       );
-      drag.previewOrder = next;
-      onPreview(next);
-    },
-    [captureLayout, moveMotion, onPreview],
-  );
 
-  const autoScroll = useCallback(
-    (time: number) => {
-      const drag = dragRef.current;
-      if (!drag?.activated) return;
-      const elapsed = lastFrameRef.current
-        ? Math.min(time - lastFrameRef.current, 32)
-        : 16;
-      lastFrameRef.current = time;
-      if (isInsideHeader(drag, drag.y)) {
-        const rect = drag.scroller.getBoundingClientRect();
-        const edge = 48;
-        const right = Math.min(rect.right, window.innerWidth);
-        const left = Math.max(rect.left, 0);
-        const direction =
-          drag.x > right - edge
-            ? Math.min(1, (drag.x - right + edge) / edge)
-            : drag.x < left + edge
-            ? -Math.min(1, (left + edge - drag.x) / edge)
-            : 0;
-        if (direction && rootRef.current)
-          scrollTableHorizontally(
-            rootRef.current,
-            direction * elapsed * 0.65,
-            scrollVirtual,
-          );
-      }
-      // 将指针事件与滚动事件合并为每帧一次投影计算。
-      unstable_batchedUpdates(() => project(drag));
-      scrollFrameRef.current = requestAnimationFrame(autoScroll);
-    },
-    [project, rootRef, scrollVirtual],
-  );
+      if (!eligibleDroppables.length) return [];
 
-  const move = useCallback(
-    (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      if (
-        !drag.activated &&
-        Math.hypot(drag.x - drag.startX, drag.y - drag.startY) <
-          ACTIVATION_DISTANCE
-      )
-        return;
-      event.preventDefault();
-      if (!drag.activated) {
-        drag.activated = true;
-        startMotion(drag.key);
-        drag.releaseBody = lockBodyInteraction('grabbing');
-        setActiveKey(drag.key);
-        scrollFrameRef.current = requestAnimationFrame(autoScroll);
-      }
-      // 立即跟随输入更新浮层，表格布局投影仍按帧合并计算。
-      moveMotion(drag.x, drag.y);
-    },
-    [autoScroll, moveMotion, startMotion],
-  );
-
-  const finish = useCallback(
-    (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      unstable_batchedUpdates(() => {
-        if (drag.activated) {
-          if (isInsideHeader(drag, event.clientY)) {
-            drag.x = event.clientX;
-            drag.y = event.clientY;
-            // 若释放早于动画帧回调，则立即处理尚未处理的输入；project 会跳过未变化的
-            // 坐标，因此已稳定的预览不会在释放时再次交换。
-            project(drag);
-            onCommit(drag.previewOrder);
-          } else {
-            captureLayout();
-            onCancel();
-          }
-          suppressClickRef.current = true;
-          clearTimeout(clickTimerRef.current);
-          clickTimerRef.current = setTimeout(() => {
-            suppressClickRef.current = false;
-          });
+      if (args.pointerCoordinates) {
+        const rawHits = pointerWithin(args);
+        if (rawHits.length) {
+          return rawHits.filter((hit) => eligibleIds.has(String(hit.id)));
         }
-        clear();
+      }
+
+      // 指针偏离表头垂直区域时，优先在同级连续兄弟间做中心点回退，保持顺滑水平换位。
+      const sameLevelSet = new Set(getSameLevelSegmentSiblings(source, tree));
+      const sameLevelDroppables = eligibleDroppables.filter((container) =>
+        sameLevelSet.has(String(container.id)),
+      );
+      return closestCenter({
+        ...args,
+        droppableContainers: sameLevelDroppables.length
+          ? sameLevelDroppables
+          : eligibleDroppables,
       });
     },
-    [captureLayout, clear, onCancel, onCommit, project],
+    [options, tree],
   );
 
-  const abort = useCallback(() => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    if (drag.activated) {
-      captureLayout();
-      onCancel();
-    }
-    clear();
-  }, [captureLayout, clear, onCancel]);
+  /** 仅在 source / target / placement 实际变化时更新状态，避免普通 mousemove 反复重渲染。 */
+  const updateDropIntent = useCallback(
+    (
+      sourceId: TableColumnKey,
+      overId: TableColumnKey | null,
+      pointerX: number | null,
+    ): ResolvedColumnDrop<RecordType> | null => {
+      const source = tree.nodes.get(sourceId);
+      const target = overId ? tree.nodes.get(overId) : undefined;
+      const targetRect = overId
+        ? droppableRectsRef.current.get(overId)
+        : undefined;
 
-  useLayoutEffect(() => {
-    if (!listening) return undefined;
-    const cancel = (event: PointerEvent) => {
-      if (dragRef.current?.pointerId === event.pointerId) abort();
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') abort();
-    };
-    const scroll = () => {
-      const drag = dragRef.current;
-      const bounds = rootRef.current?.getBoundingClientRect();
-      if (!drag || !bounds) return;
-      if (
-        bounds.top !== drag.rootTop ||
-        bounds.left !== drag.rootLeft ||
-        drag.scroller.scrollTop !== drag.scrollTop
-      ) {
-        abort();
-      }
-    };
-    window.addEventListener('pointermove', move, { passive: false });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', cancel);
-    window.addEventListener('keydown', keydown);
-    window.addEventListener('blur', abort);
-    window.addEventListener('resize', abort);
-    window.addEventListener('scroll', scroll, true);
-    return () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', cancel);
-      window.removeEventListener('keydown', keydown);
-      window.removeEventListener('blur', abort);
-      window.removeEventListener('resize', abort);
-      window.removeEventListener('scroll', scroll, true);
-    };
-  }, [abort, finish, listening, move, rootRef]);
-
-  // 在指针入口检查触发区域，业务控件、固定列及嵌套表格不参与本次拖动。
-  const start = useCallback(
-    (event: React.PointerEvent<HTMLElement>, key: TableColumnKey) => {
-      if (
-        !enabled ||
-        event.pointerType !== 'mouse' ||
-        !event.isPrimary ||
-        event.button !== 0 ||
-        dragRef.current
-      )
-        return;
-      const interactiveTarget =
-        event.target instanceof Element
-          ? event.target.closest(
-              'a, button, input, select, textarea, label, [contenteditable]:not([contenteditable="false"]), [tabindex], [role="button"], [role="checkbox"], [role="switch"], [data-table-resize-handle]',
-            )
+      const next =
+        source && target && targetRect
+          ? resolveDropIntent({
+              source,
+              target,
+              targetRect,
+              pointerX,
+              rtl: rtlRef.current,
+              tree,
+              options,
+            })
           : null;
-      // Antd 的可排序表头自身有 tabIndex；只排除表头内的交互控件。
-      if (interactiveTarget && interactiveTarget !== event.currentTarget)
-        return;
-      const meta = columns.find((item) => item.key === key);
-      const root = rootRef.current;
-      if (!root || !meta || meta.column.fixed) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[data-table-root]') !== root
-      )
-        return;
-      cancelMotion();
-      cancelLayout();
-      setActiveKey(null);
-      const rects = captureColumnLayout(root);
-      if (!rects.has(key)) return;
-      const scroller = getTableViewport(root);
-      const horizontalScroller = getHorizontalScroller(root);
-      const rootBounds = root.getBoundingClientRect();
-      const order = [...orderedKeys];
-      dragRef.current = {
-        key,
-        direction:
-          event.currentTarget.ownerDocument.defaultView?.getComputedStyle(
-            event.currentTarget,
-          ).direction === 'rtl'
-            ? -1
-            : 1,
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        x: event.clientX,
-        y: event.clientY,
-        scrollLeft: horizontalScroller.scrollLeft,
-        lastContentX: event.clientX,
-        scrollTop: scroller.scrollTop,
-        rootLeft: rootBounds.left,
-        rootTop: rootBounds.top,
-        scroller,
-        horizontalScroller,
-        order,
-        previewOrder: order,
-        rects,
-        fixedKeys: new Set(
-          columns
-            .filter(
-              (item) =>
-                Boolean(item.column.fixed) || item.groupPath !== meta.groupPath,
-            )
-            .map((item) => item.key),
-        ),
-        activated: false,
-      };
-      clearTimeout(clickTimerRef.current);
-      suppressClickRef.current = false;
-      setListening(true);
+
+      setDropIntent((current) => {
+        if (
+          current?.source.key === next?.source.key &&
+          current?.target.key === next?.target.key &&
+          current?.placement === next?.placement
+        ) {
+          return current;
+        }
+        return next;
+      });
+      return next;
     },
-    [cancelLayout, cancelMotion, columns, enabled, orderedKeys, rootRef],
+    [options, tree],
   );
 
-  useEffect(() => {
-    if (!enabled) abort();
-  }, [abort, enabled]);
-  const previousColumns = useRef(columns);
-  const previousState = useRef(committedState);
-  useLayoutEffect(() => {
-    // 预览顺序仅为临时状态，只有已提交的输入变化才会使拖拽失效。
-    if (
-      previousColumns.current !== columns ||
-      previousState.current !== committedState
-    )
-      abort();
-    previousColumns.current = columns;
-    previousState.current = committedState;
-  }, [abort, columns, committedState]);
+  const clearDragSession = useCallback(() => {
+    releaseBodyRef.current?.();
+    releaseBodyRef.current = null;
+    pointerStartRef.current = null;
+    setActiveKey(null);
+    setActiveLabel(null);
+    setDropIntent(null);
+    clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = setTimeout(() => {
+      suppressClickRef.current = false;
+    });
+  }, []);
 
   useEffect(
     () => () => {
-      dragRef.current?.releaseBody?.();
-      if (scrollFrameRef.current !== undefined)
-        cancelAnimationFrame(scrollFrameRef.current);
+      releaseBodyRef.current?.();
       clearTimeout(clickTimerRef.current);
     },
     [],
   );
 
   const consumeClick = useCallback(() => {
-    const suppressed = suppressClickRef.current;
+    if (!suppressClickRef.current) return false;
     suppressClickRef.current = false;
-    return suppressed;
+    clearTimeout(clickTimerRef.current);
+    return true;
   }, []);
-  const value = useMemo(
-    () => ({ activeKey, start, consumeClick }),
-    [activeKey, consumeClick, start],
+
+  // 同级换位直接通过列滑动表达落点；跨组插入与 inside 移入则显示边线或分组高亮框。
+  const dropIndicator = useMemo<ColumnDropIndicator | null>(() => {
+    if (!dropIntent) return null;
+    if (
+      isSameLevelSwap(
+        dropIntent.source,
+        dropIntent.target,
+        dropIntent.placement,
+      )
+    ) {
+      return null;
+    }
+    return {
+      key: dropIntent.target.key,
+      placement: dropIntent.placement,
+    };
+  }, [dropIntent]);
+
+  const runtimeValue = useMemo(
+    () =>
+      ({
+        tree,
+        options,
+        dropIndicator,
+        consumeClick,
+      } as ColumnDragRuntimeValue<unknown>),
+    [consumeClick, dropIndicator, options, tree],
   );
+
+  const sortableItems = useMemo(
+    () => [...tree.sortableKeys],
+    [tree.sortableKeys],
+  );
+
   return (
-    <ColumnDragContext.Provider value={value}>
-      {children}
-    </ColumnDragContext.Provider>
+    <ColumnDragRuntimeContext.Provider value={runtimeValue}>
+      <DndContext
+        sensors={sensors}
+        modifiers={options.mode === 'tree' ? undefined : HORIZONTAL_MODIFIERS}
+        collisionDetection={collisionDetection}
+        onDragStart={({ active, activatorEvent }) => {
+          clearTimeout(clickTimerRef.current);
+          suppressClickRef.current = true;
+          releaseBodyRef.current?.();
+          releaseBodyRef.current = lockBodyInteraction('grabbing');
+          pointerStartRef.current = getEventCoordinates(activatorEvent);
+          const getDirection = active.data.current?.getDirection as
+            | (() => string)
+            | undefined;
+          rtlRef.current = getDirection?.() === 'rtl';
+          const getLabel = active.data.current?.getLabel as
+            | (() => string)
+            | undefined;
+          const key = String(active.id);
+          setActiveKey(key);
+          setActiveLabel(getLabel?.() || key);
+          setDropIntent(null);
+        }}
+        onDragMove={({ active, over, delta }) => {
+          const pointerX = pointerStartRef.current
+            ? pointerStartRef.current.x + delta.x
+            : null;
+          updateDropIntent(
+            String(active.id),
+            over ? String(over.id) : null,
+            pointerX,
+          );
+        }}
+        onDragOver={({ active, over, delta }) => {
+          const pointerX = pointerStartRef.current
+            ? pointerStartRef.current.x + delta.x
+            : null;
+          updateDropIntent(
+            String(active.id),
+            over ? String(over.id) : null,
+            pointerX,
+          );
+        }}
+        onDragEnd={({ active, over, delta }) => {
+          const pointerX = pointerStartRef.current
+            ? pointerStartRef.current.x + delta.x
+            : null;
+          // 以松手瞬间的实时落点为准；若当前处于禁止区域（返回 null），不得回退提交上一帧意图。
+          const finalIntent = updateDropIntent(
+            String(active.id),
+            over ? String(over.id) : null,
+            pointerX,
+          );
+
+          if (finalIntent) {
+            const committed = getCommittedState();
+            const nextState = applyColumnDrop(
+              committed,
+              tree,
+              finalIntent.source.key,
+              finalIntent.target.key,
+              finalIntent.placement,
+            );
+            if (nextState !== committed) {
+              onCommitState(nextState);
+              options.onDragEnd?.({
+                source: toPublicDragNode(finalIntent.source),
+                target: toPublicDragNode(finalIntent.target),
+                placement: finalIntent.placement,
+              });
+            }
+          }
+          clearDragSession();
+        }}
+        onDragCancel={clearDragSession}
+      >
+        <SortableContext
+          items={sortableItems}
+          strategy={horizontalListSortingStrategy}
+        >
+          <ColumnMotionStage
+            sourceKey={activeKey}
+            intent={dropIntent}
+            rtl={rtlRef.current}
+            tree={tree}
+            droppableRectsRef={droppableRectsRef}
+          >
+            {children}
+          </ColumnMotionStage>
+        </SortableContext>
+        <DragOverlay dropAnimation={null}>
+          {activeLabel ? (
+            <div className={styles.dragOverlay}>{activeLabel}</div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+    </ColumnDragRuntimeContext.Provider>
   );
 }

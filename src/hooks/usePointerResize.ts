@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { unstable_batchedUpdates } from 'react-dom';
 import { lockBodyInteraction } from '../utils';
 
 export interface PointerPosition {
@@ -73,15 +74,17 @@ export function usePointerResize<Value>(
     if (frameRef.current !== undefined) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = undefined;
-      configRef.current.onMove(active.latestValue);
+      if (commit) configRef.current.onMove(active.latestValue);
     }
     if (active.target.hasPointerCapture(active.pointerId)) {
       active.target.releasePointerCapture(active.pointerId);
     }
     active.releaseBody();
-    setResizing(false);
-    if (commit) configRef.current.onCommit?.(active.latestValue);
-    else configRef.current.onCancel?.();
+    unstable_batchedUpdates(() => {
+      setResizing(false);
+      if (commit) configRef.current.onCommit?.(active.latestValue);
+      else configRef.current.onCancel?.();
+    });
   }, []);
 
   const cancel = useCallback(() => finish(false), [finish]);

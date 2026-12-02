@@ -4,6 +4,12 @@ export type {
   ActionRunnerResult,
   KeyedActionRunnerResult,
 } from './useActionRunner';
+export { useControllableValue } from './useControllableValue';
+export type {
+  StandardControllableProps,
+  UseControllableValueOptions,
+  UseControllableValueProps,
+} from './useControllableValue';
 export { default as useDragBounds } from './useDragBounds';
 export type {
   DragPosition,

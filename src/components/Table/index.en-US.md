@@ -6,38 +6,68 @@ toc: content
 
 # Table
 
-Table extends Ant Design Table with column state, column settings, resizing, column reordering, and flat or tree row reordering.
+An enhanced wrapper around Ant Design Table featuring live column resizing, column/group dragging, handle-less flat & tree row dragging, and declarative column-aligned summaries.
 
 ## Demos
 
-<code src="./demo/candidate-drag.tsx" title="Candidate flat drag" description="Selection, row and column dragging, column settings, resizing, horizontal scrolling, and pagination in a dense candidate list."></code>
+<code src="./demo/basic.tsx" title="Resize, sort, and reorder columns" description="Drag a header’s right edge to resize it, click Name to sort rows, or drag a column header directly to move it."></code>
 
-<code src="./demo/team-tree-drag.tsx" title="Team tree drag" description="Hierarchical team metrics with cross-level row dragging, column dragging, settings, and a summary row."></code>
+<code src="./demo/column-group.tsx" title="Grouped resize, parent swap & nesting into groups" description="Resize leaf columns in real time (parent groups resize with them; press Esc to cancel), switch drag modes for parent-group swapping or nesting leaves into other groups, and customize rules with canDrop."></code>
 
-<code src="./demo/candidate-sort.tsx" title="Candidate sorting" description="Controlled sorting in an isolated scenario without row dragging."></code>
+<code src="./demo/row-drag.tsx" title="Flat & tree row drag sorting" description="No drag handle column — hovering rows reveals move or not-allowed cursor. Supports real-time vertical sorting in flat mode and subtree nesting with auto-expand in tree mode, alongside column resize and column drag."></code>
+
+<code src="./demo/summary.tsx" title="Declarative summary bar" description="Declare summary directly on columns (built-in sum/avg/count/min/max or custom renderers) or configure multi-row page subtotals and server totals via summaryConfig.rows — auto-aligned with column drag, visibility, groups, fixed columns, and row selection."></code>
 
 ## API
 
-Use `className` and `style` for the outer wrapper including the toolbar. Both `classNames` and `styles` support `toolbar`, `settingPopup`, and `table`; `table` targets the inner Antd Table. Customize cells with `onCell` / `onHeaderCell`. notes
+### Table
 
-- Passing `columnState` makes the column state controlled. Otherwise, `defaultColumnState` initializes internal state.
-- `onColumnStateChange` only reports the next state and does not determine whether state is controlled.
-- `columnSetting`, `columnResize`, `columnDrag`, and `rowDrag` enable each enhancement independently.
-- `onRowDragEnd` returns `source`, `target`, `placement`, and an immutable `nextDataSource`.
-- Every enhanced leaf column requires a unique string `key`.
-- Sorting and row dragging express different ordering semantics and should normally be mutually exclusive in a business view.
-- Column state `width` is an explicit override. Without it, widths follow updates to `columns.width`. Resizing preserves the user's width; `resetColumnState()` restores the default column state.
-- The child field is resolved from `rowDrag.childrenKey`, `expandable.childrenColumnName`, top-level `childrenColumnName`, then `children`. Rendering and dragging use the same field.
-- Virtual tables use `div` rows and cells by default. Custom `components.body.row` components must forward props and their DOM ref with `forwardRef` for measurement and dragging.
-- A function-valued `components.body` owns the entire body and is passed through unchanged, with built-in row dragging disabled. Use object-valued body components for built-in row dragging.
-- Column settings call function-valued `columns.title` with an empty title context. Titles that depend on sorting or filtering can read business state through a closure.
-- `hoverHighlight={false}` disables hover highlighting while preserving striped and selected backgrounds. Native `rowHoverable={false}` is also respected.
-- Row dragging supports mouse and keyboard: focus the handle, press Space or Enter to start, use Up/Down to choose a target, then Space/Enter to commit or Escape to cancel. In tree mode, Left/Right move through the before/inside/after placements. Touch dragging and spoken drag instructions are not provided.
-- Whole-row dragging (`rowDrag.handle=false`) supports focusing the row for keyboard operation and preserves pointer, mouse and keyboard callbacks from `onRow`. Calling `preventDefault()` prevents drag activation.
-- `rowDrag.autoExpandDelay` defaults to 600ms for both tree nodes and detail rows. Setting it to `false` disables automatic expansion and cancels pending expansion. The latest `canDrag` and `canDrop` rules are checked again before committing a drop.
-- Column resizing and dragging follow the rendered LTR/RTL direction. Children of fixed column groups inherit `fixed` and cannot be dragged unless explicitly overridden.
-- Expansion persists when switching row drag modes. Removing controlled `expandedRowKeys` resumes local state from the last controlled value. Automatic expansion merges the current expanded keys.
-- Disabling row dragging, switching modes, or replacing row data cancels an active row drag. Disabling `columnResize` or setting the active column to `resizable: false` cancels resizing.
-- Business props returned by `onCell` and `onHeaderCell`, including `column`, are preserved for custom cell components.
-- Unsaved column-setting choices remain until saved or closed; parent rerenders do not overwrite the draft. Reopening loads the latest column state.
-- Dragging supports `ConfigProvider.antdPrefixCls`, nested Tables and virtual horizontal scrolling. Nested elements and drag events are scoped to their own Table.
+Inherits all props from [Ant Design Table](https://ant.design/components/table#api), with the following extensions:
+
+| Prop                | Description                                                                                      | Type                                | Default     |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------- | ----------- |
+| prefixCls           | Custom component CSS prefix                                                                      | `string`                            | `htd-table` |
+| columnResize        | Resize columns from the header edge. Set `resizable: false` on a column to disable it.           | `boolean`                           | `false`     |
+| columnDrag          | Enable header drag reordering; pass options to enable `sibling` / `tree` modes and custom rules. | `boolean \| ColumnDragOptions`      | `false`     |
+| rowDrag             | Enable handle-less row drag sorting; pass options for `tree` mode and custom rules.              | `boolean \| RowDragOptions`         | `false`     |
+| onRowDragEnd        | Called when a row drop commits, providing the immutable `nextDataSource`.                        | `(event: RowDragEndEvent) => void`  | —           |
+| summaryConfig       | Declarative column-aligned summary bar config; native `summary` takes precedence when provided.  | `boolean \| TableSummaryConfig`     | —           |
+| columnState         | Controlled column state in display order; supports `parentKey` for dynamic group membership.     | `TableColumnState`                  | —           |
+| defaultColumnState  | Initial uncontrolled column state.                                                               | `TableColumnState`                  | —           |
+| onColumnStateChange | Called when a resize, reorder, or group change is committed.                                     | `(state: TableColumnState) => void` | —           |
+
+### ColumnDragOptions
+
+| Prop            | Description                                                                                     | Type                                      | Default        |
+| --------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------- |
+| mode            | Preset drag mode: `same-group`, `sibling` (parent group swap), or `tree` (nest into groups).    | `'same-group' \| 'sibling' \| 'tree'`     | `'same-group'` |
+| maxDepth        | Maximum allowed header nesting depth.                                                           | `number`                                  | `Infinity`     |
+| allowEmptyGroup | Whether dragging out the last visible child of a group is allowed.                              | `boolean`                                 | `false`        |
+| canDrag         | Custom predicate controlling whether a header node can start dragging.                          | `(node: ColumnDragNode) => boolean`       | —              |
+| canDrop         | Custom predicate controlling whether `source` can drop on `target` (`before`/`after`/`inside`). | `(context: ColumnDropContext) => boolean` | —              |
+| onDragEnd       | Called after a drop commits a new column state.                                                 | `(context: ColumnDropContext) => void`    | —              |
+
+### RowDragOptions
+
+| Prop            | Description                                                                                     | Type                                   | Default      |
+| --------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------- | ------------ |
+| mode            | Row drag mode: `flat` (real-time vertical swap) or `tree` (cross-level subtree & nesting).      | `'flat' \| 'tree'`                     | `'flat'`     |
+| childrenKey     | Tree children field name.                                                                       | `string`                               | `'children'` |
+| maxDepth        | Maximum allowed tree depth (accounts for the dragged subtree's height).                         | `number`                               | `Infinity`   |
+| autoExpandDelay | Delay (ms) before auto-expanding a collapsed parent row on hover; `false` disables it.          | `number \| false`                      | `500`        |
+| canDrag         | Custom predicate controlling whether a row can start dragging (`false` shows `not-allowed`).    | `(node: RowDragNode) => boolean`       | —            |
+| canDrop         | Custom predicate controlling whether `source` can drop on `target` (`before`/`after`/`inside`). | `(context: RowDropContext) => boolean` | —            |
+| onDragEnd       | Called after a valid drop commits (includes immutable `nextDataSource`).                        | `(event: RowDragEndEvent) => void`     | —            |
+
+### TableSummaryConfig
+
+| Prop          | Description                                                                                        | Type                           | Default      |
+| ------------- | -------------------------------------------------------------------------------------------------- | ------------------------------ | ------------ |
+| fixed         | Pin summary bar: `true` / `'bottom'` pins to bottom, `'top'` pins to top, `false` scrolls inline.  | `boolean \| 'top' \| 'bottom'` | `false`      |
+| treeScope     | Tree aggregation scope: `'top'` (root rows), `'leaf'` (leaf rows), or `'all'` (every node).        | `'top' \| 'leaf' \| 'all'`     | `'top'`      |
+| childrenKey   | Tree children field name (defaults to `expandable.childrenColumnName` or `'children'`).            | `string`                       | `'children'` |
+| showWhenEmpty | Whether to keep rendering the summary bar when `dataSource` is empty.                              | `boolean`                      | `false`      |
+| label         | Fallback label rendered in the first visible column in single-row mode.                            | `ReactNode`                    | —            |
+| rows          | Multi-row summary definitions (supports `'auto'` column aggregation and `'values'` server totals). | `SummaryRowConfig[]`           | —            |
+
+> Leaf columns support `summary?: 'sum' | 'avg' | 'count' | 'min' | 'max' | ColumnSummaryConfig | ((ctx) => ReactNode) | ReactNode`. Any visible column declaring `summary` automatically enables the summary bar without manual `Table.Summary.Cell` index math.

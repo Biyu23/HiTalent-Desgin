@@ -1,86 +1,78 @@
 import { Table as AntdTable } from 'antd';
-import type { TableRef as AntdTableRef, ColumnsType } from 'antd/es/table';
+import type { TableRef as AntdTableRef } from 'antd/es/table';
+import clsx from 'clsx';
 import React, {
   forwardRef,
   memo,
-  useCallback,
   useImperativeHandle,
   useMemo,
   useRef,
 } from 'react';
-import { useLocale } from '../../configProvider/useLocale';
+import { usePrefixCls } from '../../configProvider/usePrefixCls';
+import BodyCell, { BodyCellProvider } from './components/BodyCell';
+import BodyRow from './components/BodyRow';
+import HeaderCell from './components/HeaderCell';
+import { HeaderProvider } from './context/HeaderContext';
+import useColumnState from './hooks/useColumnState';
 import {
-  useAntdPrefixCls,
-  usePrefixCls,
-} from '../../configProvider/usePrefixCls';
-import ColumnDragProvider from './columnDrag/ColumnDragProvider';
+  BodyWrapper,
+  buildRowDragTree,
+  collectExpandableRowKeys,
+  createRowKeyGetter,
+  normalizeRowDragOptions,
+  RowDragProvider,
+  useTreeExpandable,
+} from './rowDrag';
 import {
-  TableCellAdapterProvider,
-  useTableComponents,
-} from './components/TableCellAdapters';
-import Toolbar from './components/Toolbar';
-import { useColumnState } from './hooks/useColumnState';
-import { useRowDrag } from './hooks/useRowDrag';
-import RowDragProvider from './rowDrag/RowDragProvider';
-import { RowDragHandle } from './rowDrag/SortableRow';
-import { useStyles } from './style';
-import TableContext from './TableContext';
-import type {
-  RowDragOptions,
-  TableLeafColumn,
-  TableProps,
-  TableRef,
-} from './type';
-import { processColumns } from './utils/columns';
+  computeAuxColumnOffsets,
+  normalizeSummaryConfig,
+  TableSummaryRows,
+} from './summary';
+import type { TableProps, TableRef } from './type';
+import { buildProcessedColumns } from './util/columns';
 
 const EMPTY_DATA_SOURCE: readonly never[] = [];
 
-/**
- * 组件入口仅负责能力组装和 Antd 属性适配。
- * 列状态由 useColumnState 管理；行数据及展开由 useRowDrag 组合。
- */
+const TABLE_BODY_ELEMENTS = {
+  wrapper: 'tbody',
+  row: 'tr',
+  cell: 'td',
+} as const;
+
+const VIRTUAL_BODY_ELEMENTS = {
+  wrapper: 'div',
+  row: 'div',
+  cell: 'div',
+} as const;
+
 function InternalTable<RecordType = Record<string, unknown>>(
   props: TableProps<RecordType>,
   ref: React.Ref<TableRef>,
 ) {
   const {
-    columns,
+    prefixCls: customPrefixCls,
+    className,
     columnState,
     defaultColumnState,
     onColumnStateChange,
-    columnSetting = true,
-    columnResize = true,
+    columnResize = false,
     columnDrag = false,
-    rowDrag: rowDragProp = false,
+    rowDrag = false,
     onRowDragEnd,
-    zebraStripe = true,
-    hoverHighlight = true,
-    toolbarRender,
-    toolbarExtra,
-    prefixCls: customPrefixCls,
-    className,
-    style,
-    classNames,
-    styles,
-    components: userComponents,
-    rowKey: rowKeyProp,
+    summaryConfig,
+    summary,
+    rowSelection,
+    components,
+    columns,
     dataSource,
+    rowKey,
     expandable,
-    childrenColumnName,
-    ...tableProps
+    ...restProps
   } = props;
 
   const prefixCls = usePrefixCls('table', customPrefixCls);
-  const antdPrefix = useAntdPrefixCls();
-  const { styles: tableStyles, cx } = useStyles();
-  const locale = useLocale('Table');
   const tableRef = useRef<AntdTableRef>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const scrollVirtual = useCallback((left: number) => {
-    // 虚拟表格 rc-table 将位置参数转交给 rc-virtual-list。
-    const position: { left: number; top?: number } = { left };
-    tableRef.current?.scrollTo(position);
-  }, []);
+
   const column = useColumnState({
     columns,
     value: columnState,
@@ -88,117 +80,152 @@ function InternalTable<RecordType = Record<string, unknown>>(
     onChange: onColumnStateChange,
   });
 
-  // 函数式表体已接管所有行，内置行适配器无法参与，应关闭行拖拽。
-  const rowDragEnabled =
-    Boolean(rowDragProp) && typeof userComponents?.body !== 'function';
-  const rowDragOptions = useMemo<RowDragOptions<RecordType>>(() => {
-    const options = typeof rowDragProp === 'object' ? rowDragProp : {};
-    return {
-      ...options,
-      childrenKey:
-        options.childrenKey ??
-        expandable?.childrenColumnName ??
-        childrenColumnName ??
-        'children',
-    };
-  }, [childrenColumnName, expandable?.childrenColumnName, rowDragProp]);
-  const rowKey = rowKeyProp ?? ('key' as keyof RecordType);
-  // 由钩子管理展开状态时，仍兼容原有的顶层展开参数。
-  const expandableConfig = useMemo(
-    () => ({
-      expandedRowKeys: tableProps.expandedRowKeys,
-      defaultExpandedRowKeys: tableProps.defaultExpandedRowKeys,
-      defaultExpandAllRows: tableProps.defaultExpandAllRows,
-      expandedRowRender: tableProps.expandedRowRender,
-      onExpand: tableProps.onExpand,
-      onExpandedRowsChange: tableProps.onExpandedRowsChange
-        ? (keys: readonly React.Key[]) =>
-            tableProps.onExpandedRowsChange?.([...keys])
-        : undefined,
-      ...expandable,
-    }),
+  // 根据状态同步重建 Antd 列树，并产出供列拖拽与声明式汇总共享的树索引及可见叶子列序列。
+  const { antdColumns, dragTree, visibleLeafColumns } = useMemo(
+    () => buildProcessedColumns(columns, column.columnState),
+    [columns, column.columnState],
+  );
+
+  // 函数式表体已完全接管所有行渲染，内置行适配器无法介入，自动关闭行拖拽。
+  const customBodyFunction = typeof components?.body === 'function';
+  const defaultChildrenKey = expandable?.childrenColumnName ?? 'children';
+  const rowDragOptions = useMemo(
+    () =>
+      normalizeRowDragOptions({
+        rowDrag,
+        disabledByCustomBody: customBodyFunction,
+        defaultChildrenKey,
+        onRowDragEnd,
+      }),
+    [customBodyFunction, defaultChildrenKey, onRowDragEnd, rowDrag],
+  );
+
+  const resolvedDataSource = dataSource ?? EMPTY_DATA_SOURCE;
+  const getRowKey = useMemo(() => createRowKeyGetter(rowKey), [rowKey]);
+  const expandableKeys = useMemo(
+    () =>
+      rowDragOptions.enabled && rowDragOptions.mode === 'tree'
+        ? collectExpandableRowKeys(
+            resolvedDataSource,
+            getRowKey,
+            rowDragOptions.childrenKey,
+          )
+        : [],
     [
-      expandable,
-      tableProps.expandedRowKeys,
-      tableProps.defaultExpandedRowKeys,
-      tableProps.defaultExpandAllRows,
-      tableProps.expandedRowRender,
-      tableProps.onExpand,
-      tableProps.onExpandedRowsChange,
+      getRowKey,
+      resolvedDataSource,
+      rowDragOptions.childrenKey,
+      rowDragOptions.enabled,
+      rowDragOptions.mode,
     ],
   );
-  const row = useRowDrag({
-    dataSource: dataSource ?? EMPTY_DATA_SOURCE,
-    rowKey,
-    enabled: rowDragEnabled,
-    options: rowDragOptions,
-    expandable: expandableConfig,
-    onDragEnd: onRowDragEnd,
-    selectionEnabled: Boolean(tableProps.rowSelection),
+
+  const treeExpand = useTreeExpandable<RecordType>({
+    treeMode: rowDragOptions.enabled && rowDragOptions.mode === 'tree',
+    childrenKey: rowDragOptions.childrenKey,
+    expandableKeys,
+    expandable,
   });
 
-  // 列设置仅处理业务列；手柄属于组件内部列，在列处理完成后插入。
-  const processedColumns = useMemo(() => {
-    const result = processColumns(columns, column.state);
-    if (row.enabled && rowDragOptions.handle !== false) {
-      const handle = rowDragOptions.handle ?? {};
-      result.unshift({
-        key: '__table_row_drag_handle__',
-        title: handle.title ?? locale.dragHandle,
-        width: handle.width ?? 46,
-        fixed: handle.fixed ?? 'left',
-        hideable: false,
-        resizable: false,
-        render: () => <RowDragHandle />,
-      } as TableLeafColumn<RecordType>);
-    }
-    return result;
-  }, [
-    column.state,
-    columns,
-    locale.dragHandle,
-    row.enabled,
-    rowDragOptions.handle,
-  ]);
-
-  // 只向子组件共享语义样式与列操作，避免把整份表格状态放入 Context。
-  const contextValue = useMemo(
-    () => ({
-      classNames,
-      styles,
-      commitColumnWidth: column.commitColumnWidth,
-      cancelColumnPreview: column.cancelPreview,
-    }),
-    [classNames, column.cancelPreview, column.commitColumnWidth, styles],
-  );
-
-  const defaultToolbar = useMemo(
-    () => (
-      <Toolbar
-        columns={column.columnMeta}
-        visibleKeys={column.visibleKeys}
-        onVisibleKeysChange={column.setVisibleKeys}
-        columnSetting={columnSetting}
-        extra={toolbarExtra}
-      />
-    ),
+  const rowDragTree = useMemo(
+    () =>
+      rowDragOptions.enabled
+        ? buildRowDragTree({
+            dataSource: resolvedDataSource,
+            getRowKey,
+            childrenKey: rowDragOptions.childrenKey,
+            treeMode: rowDragOptions.mode === 'tree',
+            expandedIdSet: treeExpand.expandedIdSet,
+          })
+        : { nodes: new Map(), visibleIds: [], expandableKeys: [] },
     [
-      column.columnMeta,
-      column.setVisibleKeys,
-      column.visibleKeys,
-      columnSetting,
-      toolbarExtra,
+      getRowKey,
+      resolvedDataSource,
+      rowDragOptions.childrenKey,
+      rowDragOptions.enabled,
+      rowDragOptions.mode,
+      treeExpand.expandedIdSet,
     ],
   );
-  const toolbar = toolbarRender
-    ? toolbarRender(defaultToolbar)
-    : defaultToolbar;
-  const componentAdapters = useTableComponents(
-    userComponents,
-    tableProps.virtual,
+
+  const customBody =
+    components?.body && typeof components.body === 'object'
+      ? components.body
+      : undefined;
+  const defaultBody = restProps.virtual
+    ? VIRTUAL_BODY_ELEMENTS
+    : TABLE_BODY_ELEMENTS;
+  const {
+    wrapper: bodyWrapper = defaultBody.wrapper,
+    row: bodyRow = defaultBody.row,
+    cell: bodyCell = defaultBody.cell,
+  } = customBody ?? {};
+
+  const tableComponents = useMemo(
+    () => ({
+      ...components,
+      header: { ...components?.header, cell: HeaderCell },
+      body:
+        typeof components?.body === 'function'
+          ? components.body
+          : {
+              ...customBody,
+              wrapper: BodyWrapper,
+              row: BodyRow,
+              cell: BodyCell,
+            },
+    }),
+    [components, customBody],
   );
 
-  // 命令式接口沿用 Antd，重置操作仍走列状态的统一提交路径。
+  const normalizedSummary = useMemo(
+    () =>
+      normalizeSummaryConfig({
+        summaryConfig,
+        visibleLeafColumns,
+        hasNativeSummary: Boolean(summary),
+        defaultChildrenKey,
+      }),
+    [defaultChildrenKey, summary, summaryConfig, visibleLeafColumns],
+  );
+
+  const summaryOffsets = useMemo(
+    () =>
+      computeAuxColumnOffsets({
+        rowSelection,
+        expandable: treeExpand.mergedExpandable,
+      }),
+    [rowSelection, treeExpand.mergedExpandable],
+  );
+
+  const resolvedSummary = useMemo(() => {
+    if (summary) return summary;
+    if (!normalizedSummary) return undefined;
+    return (pageData: readonly RecordType[]) => {
+      if (!pageData.length && !normalizedSummary.showWhenEmpty) {
+        return null;
+      }
+      // 必须直接返回 <AntdTable.Summary> 作为根节点，以保留 rc-table 的 fixed 吸顶/吸底识别。
+      return (
+        <AntdTable.Summary fixed={normalizedSummary.fixed}>
+          <TableSummaryRows
+            config={normalizedSummary}
+            visibleLeafColumns={visibleLeafColumns}
+            offsets={summaryOffsets}
+            pageData={pageData}
+            dataSource={resolvedDataSource}
+          />
+        </AntdTable.Summary>
+      );
+    };
+  }, [
+    normalizedSummary,
+    resolvedDataSource,
+    summary,
+    summaryOffsets,
+    visibleLeafColumns,
+  ]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -206,81 +233,51 @@ function InternalTable<RecordType = Record<string, unknown>>(
         return tableRef.current?.nativeElement as HTMLDivElement;
       },
       scrollTo: (config) => tableRef.current?.scrollTo(config),
-      resetColumnState: column.reset,
     }),
-    [column.reset],
+    [],
   );
 
-  // Provider 的层级保持稳定，切换拖拽模式时不重建表格及业务单元格。
   return (
-    <TableContext.Provider value={contextValue}>
-      <div
-        ref={rootRef}
-        data-table-root=""
-        data-table-prefix={`${antdPrefix}-table`}
-        className={cx(tableStyles.wrapper, className)}
-        style={style}
+    <div className={clsx(prefixCls, className)}>
+      <HeaderProvider
+        columnDrag={columnDrag}
+        columnResize={columnResize}
+        headerCell={components?.header?.cell}
+        previewColumnWidth={column.previewColumnWidth}
+        cancelColumnWidthPreview={column.cancelColumnWidthPreview}
+        setColumnWidth={column.setColumnWidth}
+        dragTree={dragTree}
+        getCommittedState={column.getCommittedState}
+        onCommitState={column.commitColumnState}
       >
-        {toolbar}
-        <ColumnDragProvider
-          enabled={columnDrag}
-          rootRef={rootRef}
-          scrollVirtual={scrollVirtual}
-          columns={column.columnMeta}
-          orderedKeys={column.orderedKeys}
-          committedState={column.committedState}
-          onPreview={column.previewColumnOrder}
-          onCommit={column.commitColumnOrder}
-          onCancel={column.cancelPreview}
+        <RowDragProvider
+          bodyWrapper={bodyWrapper}
+          bodyRow={bodyRow}
+          dataSource={resolvedDataSource}
+          getRowKey={getRowKey}
+          tree={rowDragTree}
+          options={rowDragOptions}
+          indentSize={expandable?.indentSize ?? 15}
+          expandedIdSet={treeExpand.expandedIdSet}
+          expandRow={treeExpand.expandRow}
         >
-          <RowDragProvider
-            {...row.providerProps}
-            rootRef={rootRef}
-            rowComponent={componentAdapters.bodyRow}
-          >
-            <TableCellAdapterProvider
-              zebraStripe={zebraStripe}
-              columns={column.columnMeta}
-              resizeEnabled={columnResize}
-              dragEnabled={columnDrag}
-              headerCell={componentAdapters.headerCell}
-              bodyCell={componentAdapters.bodyCell}
-            >
-              <AntdTable<RecordType>
-                {...tableProps}
-                ref={tableRef}
-                className={cx(prefixCls, classNames?.table, {
-                  zebra: zebraStripe,
-                  'row-drag-tree':
-                    row.enabled && rowDragOptions.mode === 'tree',
-                })}
-                style={
-                  {
-                    '--table-tree-indent-size': `${
-                      row.expandable?.indentSize ?? 24
-                    }px`,
-                    ...styles?.table,
-                  } as React.CSSProperties
-                }
-                columns={processedColumns as ColumnsType<RecordType>}
-                components={componentAdapters.components}
-                tableLayout={columnResize ? 'fixed' : tableProps.tableLayout}
-                rowKey={rowKey}
-                rowHoverable={
-                  hoverHighlight && tableProps.rowHoverable !== false
-                }
-                dataSource={row.dataSource}
-                expandable={{
-                  ...row.expandable,
-                  childrenColumnName: row.childrenKey,
-                }}
-                childrenColumnName={row.childrenKey}
-              />
-            </TableCellAdapterProvider>
-          </RowDragProvider>
-        </ColumnDragProvider>
-      </div>
-    </TableContext.Provider>
+          <BodyCellProvider cell={bodyCell}>
+            <AntdTable<RecordType>
+              {...restProps}
+              ref={tableRef}
+              rowKey={rowKey}
+              dataSource={dataSource}
+              columns={antdColumns}
+              rowSelection={rowSelection}
+              components={tableComponents}
+              tableLayout={columnResize ? 'fixed' : restProps.tableLayout}
+              expandable={treeExpand.mergedExpandable}
+              summary={resolvedSummary}
+            />
+          </BodyCellProvider>
+        </RowDragProvider>
+      </HeaderProvider>
+    </div>
   );
 }
 
@@ -292,14 +289,23 @@ const Table = forwardRef(InternalTable) as <
 
 export default memo(Table) as typeof Table;
 export type {
-  ColumnSettingOptions,
+  ColumnDragMode,
+  ColumnDragNode,
+  ColumnDragOptions,
+  ColumnDropContext,
+  ColumnDropPlacement,
+  ColumnSummaryConfig,
+  ColumnSummaryOption,
   RowDragEndEvent,
-  RowDragHandleOptions,
+  RowDragMode,
+  RowDragNode,
   RowDragOptions,
-  RowDropEvent,
+  RowDropContext,
   RowDropPlacement,
-  RowDropTarget,
-  TableClassNames,
+  SummaryAggregator,
+  SummaryCellRenderContext,
+  SummaryRowConfig,
+  SummaryTreeScope,
   TableColumn,
   TableColumnGroup,
   TableColumnKey,
@@ -309,6 +315,5 @@ export type {
   TableProps,
   TableRef,
   TableRowKey,
-  TableSlot,
-  TableStyles,
+  TableSummaryConfig,
 } from './type';

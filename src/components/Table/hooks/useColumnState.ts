@@ -1,164 +1,136 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useMergeState } from '../../../hooks/useMergeState';
-import type { TableColumn, TableColumnKey, TableColumnState } from '../type';
+import type { TableColumn } from '../types/column';
+import type { TableColumnState } from '../types/type';
 import {
-  areColumnStatesEqual,
+  collectColumnGroupKeys,
   collectColumnMeta,
   normalizeColumnState,
-} from '../utils/columns';
+} from '../util/columns';
 
-interface UseColumnStateOptions<RecordType> {
+export interface UseColumnStateOptions<RecordType = Record<string, unknown>> {
   columns: readonly TableColumn<RecordType>[];
   value?: TableColumnState;
   defaultValue?: TableColumnState;
   onChange?: (state: TableColumnState) => void;
 }
 
-/** 重排已归一化的状态项，宽度和显隐配置随列一起移动。 */
-function orderColumnState(
-  state: TableColumnState,
-  keys: readonly TableColumnKey[],
-) {
-  const itemMap = new Map(state.map((item) => [item.key, item]));
-  return keys
-    .map((key) => itemMap.get(key))
-    .filter((item): item is NonNullable<typeof item> => item !== undefined);
-}
-
-/** 列状态唯一写入口：外部输入、临时预览与正式提交在此汇合。 */
-export function useColumnState<RecordType>({
-  columns,
-  value,
-  defaultValue,
-  onChange,
-}: UseColumnStateOptions<RecordType>) {
-  // 列定义仅遍历一次，设置面板、拖拽与状态归一化共享同一份元数据。
+const useColumnState = <RecordType = Record<string, unknown>>(
+  options: UseColumnStateOptions<RecordType>,
+) => {
+  const { columns, value, defaultValue, onChange } = options;
   const columnMeta = useMemo(() => collectColumnMeta(columns), [columns]);
-  const metaMap = useMemo(
-    () => new Map(columnMeta.map((item) => [item.key, item])),
-    [columnMeta],
+  const validGroupKeys = useMemo(
+    () => collectColumnGroupKeys(columns),
+    [columns],
   );
-  const controlledValue = useMemo(
-    () =>
-      value === undefined ? undefined : normalizeColumnState(columnMeta, value),
-    [columnMeta, value],
+  // useMergeState 按属性是否存在判断受控，非受控时省略 value。
+  const [mergedState, setColumnState] = useMergeState<TableColumnState>(
+    value === undefined
+      ? { defaultValue: defaultValue ?? [], onChange }
+      : { value, onChange },
   );
-  const [mergedState, setMergedState] = useMergeState<TableColumnState>({
-    defaultValue: () => normalizeColumnState(columnMeta, defaultValue),
-    ...(controlledValue !== undefined ? { value: controlledValue } : {}),
-    onChange,
-  });
-  // 受控输入已在入口归一化，直接复用；本地状态还需对齐动态增删的列定义。
-  const committedState = useMemo<TableColumnState>(
-    () => controlledValue ?? normalizeColumnState(columnMeta, mergedState),
-    [columnMeta, controlledValue, mergedState],
+  const committedState = useMemo(
+    () => normalizeColumnState(columnMeta, mergedState, validGroupKeys),
+    [columnMeta, mergedState, validGroupKeys],
   );
-  const [previewState, setPreviewState] = useState<TableColumnState | null>(
-    null,
-  );
-  // 预览只影响渲染；正式提交前不会触发业务回调。
-  const currentState = previewState ?? committedState;
+  const [previewWidth, setPreviewWidth] = useState<{
+    key: string;
+    width: number;
+  } | null>(null);
 
-  // 原生指针事件读取最新状态；React state 仍负责驱动界面。
   const committedRef = useRef(committedState);
-  const previewRef = useRef(previewState);
   committedRef.current = committedState;
-  previewRef.current = previewState;
 
   useEffect(() => {
-    previewRef.current = null;
-    setPreviewState(null);
-  }, [columns, value]);
+    setPreviewWidth(null);
+  }, [value]);
 
-  const commit = useCallback(
-    (next: TableColumnState) => {
-      // React 17 中的指针监听使用原生事件；清除预览与保存结果之间，
-      // 不得短暂渲染旧的已提交顺序。
+  // 拖动预览只驱动当前表格渲染，不提前触发 onChange；取消时清除即可回到原宽。
+  const columnState = useMemo(() => {
+    if (!previewWidth) return committedState;
+    const index = committedState.findIndex(
+      (item) => item.key === previewWidth.key,
+    );
+    if (index < 0 || committedState[index].width === previewWidth.width) {
+      return committedState;
+    }
+    const next = [...committedState];
+    next[index] = { ...next[index], width: previewWidth.width };
+    return next;
+  }, [committedState, previewWidth]);
+
+  const previewColumnWidth = useCallback((key: string, width: number) => {
+    setPreviewWidth((current) =>
+      current?.key === key && current.width === width
+        ? current
+        : { key, width },
+    );
+  }, []);
+
+  const cancelColumnWidthPreview = useCallback(() => {
+    setPreviewWidth(null);
+  }, []);
+
+  const setColumnWidth = useCallback(
+    (key: string, width: number) => {
       unstable_batchedUpdates(() => {
-        if (!areColumnStatesEqual(committedRef.current, next)) {
-          // 受控值由父组件确认；未采纳的请求不能成为后续操作的基准。
-          if (value === undefined) committedRef.current = next;
-          setMergedState(next);
-        }
-        previewRef.current = null;
-        setPreviewState(null);
+        setPreviewWidth(null);
+        const index = committedRef.current.findIndex(
+          (item) => item.key === key && item.width !== width,
+        );
+        if (index < 0) return;
+        const next = [...committedRef.current];
+        next[index] = { ...next[index], width };
+        setColumnState(next);
       });
     },
-    [value, setMergedState],
+    [setColumnState],
   );
 
-  const setVisibleKeys = useCallback(
-    (keys: readonly TableColumnKey[]) => {
-      const visibleKeys = new Set(keys);
-      commit(
-        committedRef.current.map((item) => ({
-          ...item,
-          visible: metaMap.get(item.key)?.hideable
-            ? visibleKeys.has(item.key)
-            : true,
-        })),
+  /** 直接提交下一份已计算好的列状态（用于整组换位或跨分组变更 parentKey）。 */
+  const commitColumnState = useCallback(
+    (next: TableColumnState) => {
+      if (next === committedRef.current) return;
+      setColumnState(next);
+    },
+    [setColumnState],
+  );
+
+  /** 读取当前最新已提交列状态，供拖拽事件回调保持引用稳定。 */
+  const getCommittedState = useCallback(() => committedRef.current, []);
+
+  const moveColumn = useCallback(
+    (fromKey: string, toKey: string) => {
+      if (fromKey === toKey) return;
+      const fromIndex = committedRef.current.findIndex(
+        (item) => item.key === fromKey,
       );
-    },
-    [metaMap, commit],
-  );
-
-  // 宽度来自 usePointerResize 的数值计算，无需在内部再次做输入校验。
-  const commitColumnWidth = useCallback(
-    (key: TableColumnKey, width: number) => {
-      const source = previewRef.current ?? committedRef.current;
-      commit(
-        source.map((item) => (item.key === key ? { ...item, width } : item)),
+      const toIndex = committedRef.current.findIndex(
+        (item) => item.key === toKey,
       );
+      if (fromIndex < 0 || toIndex < 0) return;
+      const next = [...committedRef.current];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      setColumnState(next);
     },
-    [commit],
+    [setColumnState],
   );
 
-  const previewColumnOrder = useCallback((keys: readonly TableColumnKey[]) => {
-    const next = orderColumnState(committedRef.current, keys);
-    previewRef.current = next;
-    setPreviewState(next);
-  }, []);
-
-  const commitColumnOrder = useCallback(
-    (keys: readonly TableColumnKey[]) => {
-      commit(orderColumnState(committedRef.current, keys));
-    },
-    [commit],
-  );
-
-  const cancelPreview = useCallback(() => {
-    previewRef.current = null;
-    setPreviewState(null);
-  }, []);
-
-  const reset = useCallback(
-    () => commit(normalizeColumnState(columnMeta, defaultValue)),
-    [columnMeta, commit, defaultValue],
-  );
-
-  const orderedKeys = useMemo(
-    () => currentState.map((item) => item.key),
-    [currentState],
-  );
-  const visibleKeys = useMemo(
-    () =>
-      currentState
-        .filter((item) => item.visible !== false)
-        .map((item) => item.key),
-    [currentState],
-  );
   return {
-    state: currentState,
+    columnState,
     committedState,
-    columnMeta,
-    orderedKeys,
-    visibleKeys,
-    setVisibleKeys,
-    commitColumnWidth,
-    previewColumnOrder,
-    commitColumnOrder,
-    cancelPreview,
-    reset,
+    setColumnState,
+    previewColumnWidth,
+    cancelColumnWidthPreview,
+    setColumnWidth,
+    commitColumnState,
+    getCommittedState,
+    moveColumn,
   };
-}
+};
+
+export type UseColumnStateReturn = ReturnType<typeof useColumnState>;
+export default useColumnState;
