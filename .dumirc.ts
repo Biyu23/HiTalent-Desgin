@@ -93,20 +93,20 @@ export default defineConfig({
           title: '数据录入',
           children: [
             {
-              title: 'PopoverSelect 气泡选择',
+              title: 'PopoverSelect 气泡选择 ',
               link: '/components/popover-select',
             },
             {
-              title: 'NumberRangeInput 数值区间',
+              title: 'NumberRangeInput 数值区间 【需调整】',
               link: '/components/number-range-input',
             },
             {
-              title: 'EditableField 可编辑字段',
+              title: 'EditableField 可编辑字段 【需开发】',
               link: '/components/editable-field',
             },
             // 暂时隐藏 SearchForm，恢复展示时取消注释。
             {
-              title: 'SearchForm 搜索表单',
+              title: 'SearchForm 搜索表单 【需开发】',
               link: '/components/search-form',
             },
           ],
