@@ -1,8 +1,8 @@
 .htd-doc-footer {
-  margin-top: 64px;
+  margin-top: 40px;
   padding: 28px 0 36px;
   color: var(--htd-doc-text-secondary);
-  background: transparent;
+  background: var(--htd-doc-bg);
   border-top: 1px solid var(--htd-doc-border);
   font-size: 13px;
 
@@ -68,8 +68,9 @@
 }
 
 .dumi-default-content[data-no-sidebar] .htd-doc-footer {
-  width: calc(100vw - 64px);
-  max-width: calc(var(--htd-doc-content-width) - 64px);
+  width: 100%;
+  max-width: calc(var(--htd-doc-content-width) - 48px);
+  margin-top: 0;
   margin-right: auto;
   margin-left: auto;
 }

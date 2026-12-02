@@ -9,12 +9,13 @@
   --htd-doc-accent: #1677ff;
   --htd-doc-accent-soft: #e6f4ff;
 
-  /* 容器与背景 */
+  /* 容器与背景：通栏一体纯净白底 */
   --htd-doc-bg: #fff;
   --htd-doc-surface: #fff;
   --htd-doc-surface-raised: #fff;
   --htd-doc-surface-muted: #fafafa;
-  --htd-doc-surface-code: #fafafa;
+  --htd-doc-surface-code: #f7f8fa;
+  --htd-doc-hover-bg: rgba(0, 0, 0, 3%);
 
   /* 排版 / 文字颜色：遵循 Ant Design 标准 */
   --htd-doc-text: rgba(0, 0, 0, 88%);
@@ -22,23 +23,34 @@
   --htd-doc-text-muted: rgba(0, 0, 0, 45%);
   --htd-doc-text-quaternary: rgba(0, 0, 0, 25%);
 
+  /* 行内代码与 API 类型强调色（ahooks / Ant Design 风格） */
+  --htd-doc-inline-code-bg: rgba(0, 0, 0, 4%);
+  --htd-doc-inline-code-border: rgba(0, 0, 0, 6%);
+  --htd-doc-code-type: #c41d7f;
+  --htd-doc-code-type-bg: rgba(196, 29, 127, 5%);
+
   /* 边框与分隔线 */
   --htd-doc-border: #f0f0f0;
   --htd-doc-border-strong: #d9d9d9;
+
+  /* 兼容组件 Demo 内部使用的语义变量 */
+  --doc-text-secondary: var(--htd-doc-text-secondary);
+  --doc-surface-muted: var(--htd-doc-surface-muted);
+  --doc-border-color: var(--htd-doc-border-strong);
 
   /* 功能状态 */
   --htd-doc-success: #52c41a;
   --htd-doc-warning: #faad14;
   --htd-doc-danger: #ff4d4f;
-  --htd-doc-focus: rgba(22, 119, 255, 15%);
+  --htd-doc-focus: rgba(22, 119, 255, 16%);
 
   /* 阴影 */
-  --htd-doc-shadow-header: 0 1px 2px 0 rgba(0, 0, 0, 3%),
-    0 1px 6px -1px rgba(0, 0, 0, 2%), 0 2px 4px 0 rgba(0, 0, 0, 2%);
+  --htd-doc-shadow-header: 0 1px 2px 0 rgba(0, 0, 0, 3%);
   --htd-doc-shadow-card: 0 1px 2px -2px rgba(0, 0, 0, 8%),
-    0 3px 6px 0 rgba(0, 0, 0, 6%), 0 5px 12px 4px rgba(0, 0, 0, 4%);
+    0 3px 6px 0 rgba(0, 0, 0, 5%), 0 5px 12px 4px rgba(0, 0, 0, 3%);
   --htd-doc-shadow-float: 0 6px 16px 0 rgba(0, 0, 0, 8%),
     0 3px 6px -4px rgba(0, 0, 0, 12%), 0 9px 28px 8px rgba(0, 0, 0, 5%);
+
   --htd-doc-transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   --htd-doc-font-display: -apple-system, blinkmacsystemfont, 'Segoe UI', roboto,
     'Helvetica Neue', arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -46,42 +58,54 @@
     'Helvetica Neue', arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --htd-doc-font-mono: 'SFMono-Regular', consolas, 'Liberation Mono', menlo,
     courier, monospace;
+
   --htd-doc-radius-sm: 6px;
   --htd-doc-radius-md: 8px;
   --htd-doc-radius-lg: 10px;
-  --htd-doc-header-height: 64px;
+  --htd-doc-header-height: 60px;
   --htd-doc-content-width: 1440px;
-  --htd-doc-sidebar-width: 250px;
-  --htd-doc-toc-width: 176px;
+  --htd-doc-sidebar-width: 268px;
+  --htd-doc-toc-width: 184px;
 }
 
 html[data-prefers-color='dark'] {
   color-scheme: dark;
 
-  --htd-doc-brand: #1668dc;
-  --htd-doc-brand-hover: #3c89e8;
-  --htd-doc-brand-active: #1554ad;
-  --htd-doc-brand-soft: rgba(22, 104, 220, 15%);
-  --htd-doc-accent: #1668dc;
-  --htd-doc-accent-soft: rgba(22, 104, 220, 15%);
-  --htd-doc-bg: #000;
+  --htd-doc-brand: #3c89e8;
+  --htd-doc-brand-hover: #65a9f3;
+  --htd-doc-brand-active: #1668dc;
+  --htd-doc-brand-soft: rgba(22, 104, 220, 18%);
+  --htd-doc-accent: #3c89e8;
+  --htd-doc-accent-soft: rgba(22, 104, 220, 18%);
+
+  --htd-doc-bg: #141414;
   --htd-doc-surface: #141414;
   --htd-doc-surface-raised: #1f1f1f;
-  --htd-doc-surface-muted: #1f1f1f;
-  --htd-doc-surface-code: #1f1f1f;
-  --htd-doc-text: rgba(255, 255, 255, 85%);
-  --htd-doc-text-secondary: rgba(255, 255, 255, 65%);
-  --htd-doc-text-muted: rgba(255, 255, 255, 45%);
+  --htd-doc-surface-muted: #1b1b1b;
+  --htd-doc-surface-code: #1a1a1a;
+  --htd-doc-hover-bg: rgba(255, 255, 255, 5%);
+
+  --htd-doc-text: rgba(255, 255, 255, 88%);
+  --htd-doc-text-secondary: rgba(255, 255, 255, 68%);
+  --htd-doc-text-muted: rgba(255, 255, 255, 48%);
   --htd-doc-text-quaternary: rgba(255, 255, 255, 25%);
-  --htd-doc-border: #303030;
-  --htd-doc-border-strong: #424242;
+
+  --htd-doc-inline-code-bg: rgba(255, 255, 255, 7%);
+  --htd-doc-inline-code-border: rgba(255, 255, 255, 10%);
+  --htd-doc-code-type: #f759ab;
+  --htd-doc-code-type-bg: rgba(247, 89, 171, 12%);
+
+  --htd-doc-border: #2a2a2a;
+  --htd-doc-border-strong: #404040;
+
   --htd-doc-success: #49aa19;
   --htd-doc-warning: #d89614;
   --htd-doc-danger: #dc4446;
-  --htd-doc-focus: rgba(22, 104, 220, 25%);
+  --htd-doc-focus: rgba(60, 137, 232, 28%);
+
   --htd-doc-shadow-header: 0 1px 2px 0 rgba(0, 0, 0, 40%);
   --htd-doc-shadow-card: 0 1px 2px -2px rgba(0, 0, 0, 48%),
     0 3px 6px 0 rgba(0, 0, 0, 36%), 0 5px 12px 4px rgba(0, 0, 0, 24%);
-  --htd-doc-shadow-float: 0 6px 16px 0 rgba(0, 0, 0, 32%),
-    0 3px 6px -4px rgba(0, 0, 0, 48%), 0 9px 28px 8px rgba(0, 0, 0, 20%);
+  --htd-doc-shadow-float: 0 6px 16px 0 rgba(0, 0, 0, 36%),
+    0 3px 6px -4px rgba(0, 0, 0, 48%), 0 9px 28px 8px rgba(0, 0, 0, 24%);
 }

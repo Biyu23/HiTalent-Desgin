@@ -1,0 +1,107 @@
+.htd-doc-content-footer {
+  margin-top: 48px;
+  color: var(--htd-doc-text-muted);
+  font-size: 13px;
+
+  [data-no-sidebar] > & {
+    display: none;
+  }
+}
+
+.htd-doc-content-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 0;
+
+  dd {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--htd-doc-text-muted);
+    font-size: 12.5px;
+
+    a {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--htd-doc-brand);
+      text-decoration: none;
+
+      &:hover {
+        color: var(--htd-doc-brand-hover);
+        text-decoration: underline;
+      }
+    }
+  }
+}
+
+.htd-doc-content-footer-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-top: 20px;
+  border-top: 1px solid var(--htd-doc-border);
+}
+
+.htd-doc-pager-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 16px;
+  background: var(--htd-doc-surface);
+  border: 1px solid var(--htd-doc-border);
+  border-radius: var(--htd-doc-radius-md);
+  text-decoration: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+
+  small {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--htd-doc-text-muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  span {
+    overflow: hidden;
+    color: var(--htd-doc-text);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color 150ms ease;
+  }
+
+  &[data-next] {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  &:hover {
+    border-color: var(--htd-doc-brand);
+    background: var(--htd-doc-brand-soft);
+
+    span {
+      color: var(--htd-doc-brand);
+    }
+  }
+}
+
+@media only screen and (max-width: 767px) {
+  .htd-doc-mobile-hidden {
+    display: none;
+  }
+
+  .htd-doc-content-footer-nav {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}

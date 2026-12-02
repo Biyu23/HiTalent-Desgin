@@ -2,10 +2,10 @@
   position: relative;
   height: auto;
   margin: 0;
-  padding: 72px 32px 56px;
+  padding: 68px 24px 56px;
   overflow: hidden;
   color: var(--htd-doc-text);
-  background: var(--htd-doc-surface);
+  background: var(--htd-doc-bg);
   text-align: left;
   border-bottom: 1px solid var(--htd-doc-border);
 }
@@ -16,7 +16,7 @@
   grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr);
   gap: clamp(40px, 6vw, 96px);
   align-items: center;
-  max-width: calc(var(--htd-doc-content-width) - 64px);
+  max-width: calc(var(--htd-doc-content-width) - 48px);
   margin: 0 auto;
 }
 
@@ -118,17 +118,6 @@
   border: 1px solid var(--htd-doc-border);
   border-radius: var(--htd-doc-radius-lg);
   box-shadow: var(--htd-doc-shadow-card);
-
-  &::after {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 56px;
-    width: 1px;
-    content: '';
-    background: var(--htd-doc-border);
-    pointer-events: none;
-  }
 }
 
 .htd-doc-hero-console-head {
@@ -155,7 +144,19 @@
 }
 
 .htd-doc-hero-signals {
-  padding: 8px 0;
+  position: relative;
+  padding: 4px 0;
+
+  &::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 56px;
+    width: 1px;
+    content: '';
+    background: var(--htd-doc-border);
+    pointer-events: none;
+  }
 }
 
 .htd-doc-hero-signal {
@@ -298,7 +299,7 @@
     }
   }
 
-  .htd-doc-hero-console::after {
+  .htd-doc-hero-signals::after {
     left: 44px;
   }
 
