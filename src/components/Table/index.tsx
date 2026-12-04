@@ -1,4 +1,4 @@
-import { Table as AntdTable } from 'antd';
+import { Table as AntdTable, Grid } from 'antd';
 import type { TableRef as AntdTableRef } from 'antd/es/table';
 import clsx from 'clsx';
 import React, {
@@ -80,10 +80,11 @@ function InternalTable<RecordType = Record<string, unknown>>(
     onChange: onColumnStateChange,
   });
 
-  // 根据状态同步重建 Antd 列树，并产出供列拖拽与声明式汇总共享的树索引及可见叶子列序列。
+  const screens = Grid.useBreakpoint();
+  // 表格、拖拽与汇总共用当前断点下的列序。
   const { antdColumns, dragTree, visibleLeafColumns } = useMemo(
-    () => buildProcessedColumns(columns, column.columnState),
-    [columns, column.columnState],
+    () => buildProcessedColumns(columns, column.columnState, screens),
+    [columns, column.columnState, screens],
   );
 
   // 函数式表体已完全接管所有行渲染，内置行适配器无法介入，自动关闭行拖拽。

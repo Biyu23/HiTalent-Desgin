@@ -45,11 +45,17 @@ export function applyColumnDrop<RecordType>(
     return committedState;
   }
 
+  // 保存的列序可能交错排列多个分组，按当前实际显示顺序移动叶子列。
+  const itemsByKey = new Map(committedState.map((item) => [item.key, item]));
+  const displayState = tree.visibleLeafColumns.map(
+    ({ key }) => itemsByKey.get(key)!,
+  );
+
   const sourceLeafSet = new Set(source.leafKeys);
   const movingItems: TableColumnStateItem[] = [];
   const remaining: TableColumnStateItem[] = [];
 
-  committedState.forEach((item) => {
+  displayState.forEach((item) => {
     if (sourceLeafSet.has(item.key)) movingItems.push(item);
     else remaining.push(item);
   });
@@ -82,9 +88,7 @@ export function applyColumnDrop<RecordType>(
   let insertIndex: number;
   if (firstTargetIndex < 0) {
     // 极端场景（如 allowEmptyGroup=true 时把分组唯一子列拖出到其父分组前后）：保留在原位置。
-    insertIndex = committedState.findIndex((item) =>
-      sourceLeafSet.has(item.key),
-    );
+    insertIndex = displayState.findIndex((item) => sourceLeafSet.has(item.key));
     if (insertIndex < 0) insertIndex = remaining.length;
   } else if (placement === 'before') {
     insertIndex = firstTargetIndex;
@@ -96,16 +100,14 @@ export function applyColumnDrop<RecordType>(
   const next = [...remaining];
   next.splice(insertIndex, 0, ...nextMovingItems);
 
-  // 结果与提交态完全一致时返回原引用，避免触发多余的 onColumnStateChange。
-  const unchanged =
-    next.length === committedState.length &&
-    next.every(
-      (item, index) =>
-        item.key === committedState[index].key &&
-        item.visible === committedState[index].visible &&
-        item.width === committedState[index].width &&
-        item.parentKey === committedState[index].parentKey,
-    );
-
-  return unchanged ? committedState : next;
+  // 未改变显示顺序或分组时，保留调用方的状态与引用。
+  if (next.every((item, index) => item === displayState[index])) {
+    return committedState;
+  }
+  // 只替换可见列的槽位。断点隐藏和用户隐藏的列都保留原位置、宽度与归属。
+  let visibleIndex = 0;
+  return committedState.map((item) => {
+    if (!tree.nodes.has(item.key)) return item;
+    return next[visibleIndex++];
+  });
 }

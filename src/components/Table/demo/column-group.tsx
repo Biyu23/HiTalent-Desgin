@@ -43,6 +43,7 @@ const MESSAGES = {
     'mode.sameGroup': '同组换位',
     'mode.sibling': '含父分组互换',
     'mode.tree': '自由拖入分组 (tree)',
+    'rule.lockWork': '锁定「工作信息」分组 (lockPosition)',
     'rule.lockContact': '自定义规则：锁定「联系方式」不可移入',
     'action.reset': '重置列宽与结构',
     'label.state': '当前状态：',
@@ -70,6 +71,7 @@ const MESSAGES = {
     'mode.sameGroup': 'Same group',
     'mode.sibling': 'Parent group swap',
     'mode.tree': 'Tree (nest into group)',
+    'rule.lockWork': 'Lock the Work Info group (lockPosition)',
     'rule.lockContact': 'Custom canDrop: block dropping into Contact',
     'action.reset': 'Reset widths & layout',
     'label.state': 'State: ',
@@ -89,6 +91,7 @@ export default function ColumnGroupTableDemo() {
   const { t } = useDemoIntl(MESSAGES);
   const [columnState, setColumnState] = useState<TableColumnState>([]);
   const [mode, setMode] = useState<ColumnDragMode>('tree');
+  const [lockWork, setLockWork] = useState(false);
   const [lockContact, setLockContact] = useState(false);
 
   const columns = useMemo<TableColumn<EmployeeRecord>[]>(
@@ -103,6 +106,7 @@ export default function ColumnGroupTableDemo() {
       {
         key: 'work',
         title: t('group.work'),
+        lockPosition: lockWork,
         children: [
           {
             key: 'role',
@@ -154,7 +158,7 @@ export default function ColumnGroupTableDemo() {
         ),
       },
     ],
-    [t],
+    [lockWork, t],
   );
 
   const columnDragOptions = useMemo<ColumnDragOptions<EmployeeRecord>>(
@@ -247,6 +251,12 @@ export default function ColumnGroupTableDemo() {
             { label: t('mode.tree'), value: 'tree' },
           ]}
         />
+        <Checkbox
+          checked={lockWork}
+          onChange={(event) => setLockWork(event.target.checked)}
+        >
+          {t('rule.lockWork')}
+        </Checkbox>
         <Checkbox
           checked={lockContact}
           onChange={(event) => setLockContact(event.target.checked)}

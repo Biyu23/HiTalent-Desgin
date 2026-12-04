@@ -30,7 +30,9 @@ export function useColumnDrag({ columnKey, fixed }: UseColumnDragOptions) {
   const node = tree.nodes.get(columnKey);
   const canDrag = canStartColumnDrag(node, options);
   const canReceiveDrop = options.enabled && !fixed && node !== undefined;
-  const motion = useColumnDragMotion(canReceiveDrop ? columnKey : undefined);
+  const motion = useColumnDragMotion(
+    canReceiveDrop && !node.positionLocked ? columnKey : undefined,
+  );
 
   const cellRef = useRef<HTMLElement | null>(null);
   const getLabel = useCallback(

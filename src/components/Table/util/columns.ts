@@ -1,3 +1,4 @@
+import type { Breakpoint } from 'antd';
 import type { ColumnsType, ColumnType } from 'antd/es/table';
 import type {
   ColumnMeta,
@@ -18,6 +19,11 @@ export interface InternalColumnDragNode<RecordType = Record<string, unknown>>
   extends ColumnDragNode<RecordType> {
   /** 原始 columns 定义中的默认父分组 key（顶层为 null）。 */
   defaultParentKey: TableColumnKey | null;
+  /** 节点自身是否被固定、显式锁定或继承了父组的位置锁。 */
+  positionLocked: boolean;
+  /** 在当前显示顺序中，经过此节点前、后的锁定叶子列数。 */
+  locksBefore: number;
+  locksAfter: number;
   /**
    * 仅同层连续非固定叶子列分段编号（用于 same-group 模式，避免叶子列越过中间分组）。
    */
@@ -39,6 +45,8 @@ export interface ColumnDragTree<RecordType = Record<string, unknown>> {
   nodes: ReadonlyMap<TableColumnKey, InternalColumnDragNode<RecordType>>;
   /** 所有参与 SortableContext 注册的非固定节点 key（含可拖父分组与叶子列）。 */
   sortableKeys: readonly TableColumnKey[];
+  /** 拖拽提交与表格渲染共用的叶子列顺序。 */
+  visibleLeafColumns: readonly VisibleLeafColumn<RecordType>[];
 }
 
 /** 是否为分组列（以 children 数组区分）。 */
@@ -75,23 +83,19 @@ export function collectColumnMeta<RecordType>(
     items.forEach((column, index) => {
       // 业务侧隐藏的列不参与列状态管理，分组隐藏同样向下生效。
       if (column.hidden) return;
+      const fixed = column.fixed ?? inheritedFixed;
       if (isColumnGroup(column)) {
         const groupKey = resolveGroupKey(
           column,
           parentPath.length ? `/${parentPath.join('/')}` : '',
           index,
         );
-        visit(
-          column.children,
-          [...parentPath, index],
-          groupKey,
-          column.fixed ?? inheritedFixed,
-        );
+        visit(column.children, [...parentPath, index], groupKey, fixed);
         return;
       }
       result.push({
         key: column.key,
-        column: { ...column, fixed: column.fixed ?? inheritedFixed },
+        column: { ...column, fixed },
         groupPath: parentPath.join('.'),
         hideable: column.hideable !== false,
         resizable: column.resizable !== false,
@@ -150,7 +154,7 @@ export function normalizeColumnState<RecordType>(
       item.width >= 0
         ? item.width
         : undefined;
-    // parentKey 允许为 null（顶层）或存在于当前分组集合中的 key；失效分组自动回退默认归属。
+    // parentKey 允许为 null（顶层）或存在于当前分组集合中的 key。
     const hasValidParentKey =
       item.parentKey === null ||
       (typeof item.parentKey === 'string' &&
@@ -175,6 +179,7 @@ interface GroupDefinition<RecordType> {
   column: TableColumnGroup<RecordType>;
   defaultParentKey: TableColumnKey | null;
   fixed?: ColumnType<RecordType>['fixed'];
+  lockPosition: boolean;
   childGroupKeys: TableColumnKey[];
 }
 
@@ -193,6 +198,8 @@ interface BuiltNode<RecordType> {
   defaultParentKey: TableColumnKey | null;
   depth: number;
   fixed: boolean;
+  positionLocked: boolean;
+  children?: BuiltNode<RecordType>[];
   sourceColumn: TableColumn<RecordType>;
   antdColumn: ColumnsType<RecordType>[number];
   leafKeys: TableColumnKey[];
@@ -216,6 +223,7 @@ export interface VisibleLeafColumn<RecordType = Record<string, unknown>> {
 export function buildProcessedColumns<RecordType>(
   columns: readonly TableColumn<RecordType>[],
   state: TableColumnState,
+  screens?: Partial<Record<Breakpoint, boolean>>,
 ): {
   antdColumns: ColumnsType<RecordType>;
   dragTree: ColumnDragTree<RecordType>;
@@ -235,17 +243,20 @@ export function buildProcessedColumns<RecordType>(
     parentPath: string,
     parentKey: TableColumnKey | null,
     inheritedFixed?: ColumnType<RecordType>['fixed'],
+    parentLocked = false,
   ) => {
     items.forEach((column, index) => {
       if (column.hidden) return;
       const fixed = column.fixed ?? inheritedFixed;
       if (isColumnGroup(column)) {
         const groupKey = resolveGroupKey(column, parentPath, index);
+        const lockPosition = parentLocked || column.lockPosition === true;
         groupDefs.set(groupKey, {
           key: groupKey,
           column,
           defaultParentKey: parentKey,
           fixed,
+          lockPosition,
           childGroupKeys: [],
         });
         if (parentKey === null) {
@@ -253,7 +264,13 @@ export function buildProcessedColumns<RecordType>(
         } else {
           groupDefs.get(parentKey)?.childGroupKeys.push(groupKey);
         }
-        collectDefs(column.children, `${parentPath}/${index}`, groupKey, fixed);
+        collectDefs(
+          column.children,
+          `${parentPath}/${index}`,
+          groupKey,
+          fixed,
+          lockPosition,
+        );
         return;
       }
       leafDefs.set(column.key, {
@@ -266,7 +283,7 @@ export function buildProcessedColumns<RecordType>(
   };
   collectDefs(columns, '', null);
 
-  // 第二遍：将每个可见叶子列挂载到其生效父分组（遵循 state.parentKey 覆盖）。
+  // 先按保存的布局挂载叶子列，再从实际所在的分组继承位置锁。
   const leavesByParent = new Map<
     TableColumnKey | null,
     LeafDefinition<RecordType>[]
@@ -274,21 +291,17 @@ export function buildProcessedColumns<RecordType>(
   leafDefs.forEach((leaf) => {
     const item = byKey.get(leaf.key);
     if (!item || item.visible === false) return;
-    const effectiveParent =
-      item.parentKey === undefined
-        ? leaf.defaultParentKey
-        : item.parentKey === null || groupDefs.has(item.parentKey)
-        ? item.parentKey
-        : leaf.defaultParentKey;
+    let effectiveParent = leaf.defaultParentKey;
+    if (item.parentKey === null) effectiveParent = null;
+    else if (item.parentKey !== undefined && groupDefs.has(item.parentKey)) {
+      effectiveParent = item.parentKey;
+    }
     const bucket = leavesByParent.get(effectiveParent);
     if (bucket) bucket.push(leaf);
     else leavesByParent.set(effectiveParent, [leaf]);
   });
 
-  const nodes = new Map<TableColumnKey, InternalColumnDragNode<RecordType>>();
-  const sortableKeys: TableColumnKey[] = [];
-
-  // 第三遍：自顶向下递归组装每一层级的可见节点、按 order 排序并计算同层连续分段。
+  // 按列状态组装可见节点，每个分组的位置取决于其最靠前的子列。
   const buildLevel = (
     parentKey: TableColumnKey | null,
     childGroupKeys: readonly TableColumnKey[],
@@ -301,6 +314,7 @@ export function buildProcessedColumns<RecordType>(
       const children = buildLevel(groupKey, groupDef.childGroupKeys, depth + 1);
       if (!children.length) return;
       const { onHeaderCell, ...restGroup } = groupDef.column;
+      delete restGroup.lockPosition;
       const interaction: HeaderCellInteraction = {
         key: groupKey,
         type: 'group',
@@ -316,6 +330,8 @@ export function buildProcessedColumns<RecordType>(
         defaultParentKey: groupDef.defaultParentKey,
         depth,
         fixed: Boolean(groupDef.fixed),
+        positionLocked: Boolean(groupDef.fixed || groupDef.lockPosition),
+        children,
         sourceColumn: groupDef.column,
         antdColumn: {
           ...restGroup,
@@ -335,13 +351,16 @@ export function buildProcessedColumns<RecordType>(
       });
     });
 
-    const parentFixed =
-      parentKey === null ? undefined : groupDefs.get(parentKey)?.fixed;
+    const parent = parentKey === null ? undefined : groupDefs.get(parentKey);
     (leavesByParent.get(parentKey) ?? []).forEach((leaf) => {
       const item = byKey.get(leaf.key)!;
-      const fixed = leaf.ownFixed ?? parentFixed;
+      const fixed = leaf.ownFixed ?? parent?.fixed;
+      const positionLocked = Boolean(
+        fixed || parent?.lockPosition || leaf.column.lockPosition,
+      );
       const { resizable, onHeaderCell, onCell, ...restLeaf } = leaf.column;
       delete restLeaf.hideable;
+      delete restLeaf.lockPosition;
       delete restLeaf.summary;
       const interaction: HeaderCellInteraction = {
         key: leaf.key,
@@ -359,6 +378,7 @@ export function buildProcessedColumns<RecordType>(
         defaultParentKey: leaf.defaultParentKey,
         depth,
         fixed: Boolean(fixed),
+        positionLocked,
         sourceColumn: leaf.column,
         antdColumn: {
           ...restLeaf,
@@ -370,7 +390,7 @@ export function buildProcessedColumns<RecordType>(
           }),
           onCell: (record, rowIndex) => ({
             ...onCell?.(record, rowIndex),
-            columnDragKey: fixed ? undefined : leaf.key,
+            columnDragKey: positionLocked ? undefined : leaf.key,
           }),
         },
         leafKeys: [leaf.key],
@@ -378,21 +398,42 @@ export function buildProcessedColumns<RecordType>(
       });
     });
 
-    built.sort((left, right) => left.order - right.order);
+    return built.sort((left, right) => left.order - right.order);
+  };
 
-    // 按当前真实渲染顺序计算同级兄弟与连续分段，供 same-group / sibling / tree 规则使用。
-    const siblingKeys = built.map((entry) => entry.key);
+  // Antd 只按断点筛选最终的顶层列，跨组移动后也以当前层级为准。
+  const rootNodes = buildLevel(null, rootGroupKeys, 1).filter(
+    ({ antdColumn }) => {
+      if (!screens || !antdColumn.responsive) return true;
+      const visible = antdColumn.responsive.some((point) => screens[point]);
+      // 本次渲染已完成筛选，避免 Antd 使用另一份断点快照再次过滤。
+      delete antdColumn.responsive;
+      return visible;
+    },
+  );
+  const nodes = new Map<TableColumnKey, InternalColumnDragNode<RecordType>>();
+  const sortableKeys: TableColumnKey[] = [];
+  const visibleLeafColumns: VisibleLeafColumn<RecordType>[] = [];
+  let lockedLeafCount = 0;
+
+  // 按显示顺序记录落点两侧的锁定列数，拖动时即可直接判断是否跨过锁定列。
+  const indexLevel = (siblings: BuiltNode<RecordType>[]) => {
+    const siblingKeys = siblings.map((entry) => entry.key);
     let leafSegment = 0;
     let siblingSegment = 0;
 
-    built.forEach((entry) => {
-      if (entry.fixed) {
-        leafSegment += 1;
-        siblingSegment += 1;
-      } else if (entry.type === 'group') {
-        leafSegment += 1;
+    siblings.forEach((entry) => {
+      const locksBefore = lockedLeafCount;
+      if (entry.children) {
+        indexLevel(entry.children);
+      } else {
+        if (entry.positionLocked) lockedLeafCount += 1;
+        visibleLeafColumns.push({
+          key: entry.key,
+          column: entry.sourceColumn as TableLeafColumn<RecordType>,
+          fixed: entry.fixed,
+        });
       }
-
       nodes.set(entry.key, {
         key: entry.key,
         type: entry.type,
@@ -400,6 +441,9 @@ export function buildProcessedColumns<RecordType>(
         defaultParentKey: entry.defaultParentKey,
         depth: entry.depth,
         fixed: entry.fixed,
+        positionLocked: entry.positionLocked,
+        locksBefore,
+        locksAfter: lockedLeafCount,
         column: entry.sourceColumn,
         leafSegment,
         siblingSegment,
@@ -412,38 +456,18 @@ export function buildProcessedColumns<RecordType>(
         sortableKeys.push(entry.key);
       }
 
-      if (entry.fixed) {
-        leafSegment += 1;
-        siblingSegment += 1;
-      } else if (entry.type === 'group') {
-        leafSegment += 1;
-      }
+      if (entry.positionLocked) siblingSegment += 1;
+      if (entry.positionLocked || entry.type === 'group') leafSegment += 1;
     });
-
-    return built;
   };
-
-  const rootNodes = buildLevel(null, rootGroupKeys, 1);
-
-  const visibleLeafColumns: VisibleLeafColumn<RecordType>[] = [];
-  rootNodes.forEach((rootNode) => {
-    rootNode.leafKeys.forEach((leafKey) => {
-      const node = nodes.get(leafKey);
-      if (node && node.type === 'leaf') {
-        visibleLeafColumns.push({
-          key: leafKey,
-          column: node.column as TableLeafColumn<RecordType>,
-          fixed: node.fixed,
-        });
-      }
-    });
-  });
+  indexLevel(rootNodes);
 
   return {
     antdColumns: rootNodes.map((node) => node.antdColumn),
     dragTree: {
       nodes,
       sortableKeys,
+      visibleLeafColumns,
     },
     visibleLeafColumns,
   };
