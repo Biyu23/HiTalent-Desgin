@@ -73,6 +73,7 @@ export interface ColumnDragRuntimeValue<RecordType = Record<string, unknown>> {
 const EMPTY_TREE: ColumnDragTree<unknown> = {
   nodes: new Map(),
   sortableKeys: [],
+  visibleLeafColumns: [],
 };
 
 const DEFAULT_OPTIONS: NormalizedColumnDragOptions<unknown> = {

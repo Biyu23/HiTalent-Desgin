@@ -71,6 +71,7 @@ export default function BasicTableDemo() {
       dataIndex: 'status',
       title: t('col.status'),
       width: 140,
+      lockPosition: true,
       render: (status: MemberRecord['status']) => (
         <Tag color={status === 'active' ? 'success' : 'processing'}>
           {status === 'active' ? t('status.active') : t('status.pending')}

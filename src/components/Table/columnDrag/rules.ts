@@ -82,7 +82,7 @@ export function toPublicDragNode<RecordType>(
 
 /**
  * 判断某个表头节点是否允许发起拖拽：
- * 1. 内置硬约束：未开启拖拽或处于固定列区域的节点不可拖；
+ * 1. 内置约束：启用拖拽后，只有不含锁定叶子列的节点可以整块移动；
  * 2. 预设 mode：`same-group` 模式仅叶子列可拖，`sibling` / `tree` 模式允许父分组列一起拖；
  * 3. 业务钩子：`options.canDrag` 最终裁决。
  */
@@ -90,7 +90,8 @@ export function canStartColumnDrag<RecordType>(
   node: InternalColumnDragNode<RecordType> | undefined,
   options: NormalizedColumnDragOptions<RecordType>,
 ): boolean {
-  if (!options.enabled || !node || node.fixed) return false;
+  if (!options.enabled || !node) return false;
+  if (node.positionLocked || node.locksBefore !== node.locksAfter) return false;
   if (options.mode === 'same-group' && node.type !== 'leaf') return false;
   if (options.canDrag && !options.canDrag(toPublicDragNode(node))) return false;
   return true;
@@ -109,7 +110,12 @@ export function canDropColumn<RecordType>(
 ): boolean {
   // === 第一层：组件内置硬约束（不可绕过，保证树结构与 Antd 渲染始终合法） ===
   if (source.key === target.key) return false;
-  if (source.fixed || target.fixed) return false;
+  if (source.positionLocked || target.positionLocked) return false;
+  if (source.locksBefore !== source.locksAfter) return false;
+  // before 插在目标开头，after 和 inside 插在末尾，两侧经过的锁定列数必须相同。
+  const locksAtDrop =
+    placement === 'before' ? target.locksBefore : target.locksAfter;
+  if (source.locksBefore !== locksAtDrop) return false;
   // 禁止把父分组拖到自身后代节点上，防止成环。
   if (source.descendantKeys.includes(target.key)) return false;
 
@@ -290,7 +296,7 @@ export function getSameLevelSegmentSiblings<RecordType>(
     const sibling = tree.nodes.get(key);
     return (
       sibling !== undefined &&
-      !sibling.fixed &&
+      !sibling.positionLocked &&
       sibling.siblingSegment === source.siblingSegment
     );
   });

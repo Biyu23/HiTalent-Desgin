@@ -8,6 +8,8 @@ interface TableColumnBaseOptions {
   hideable?: boolean;
   /** 是否允许调整此列宽度。 */
   resizable?: boolean;
+  /** 锁定此列在当前布局中的位置，禁止拖动或跨越该列。默认关闭。 */
+  lockPosition?: boolean;
 }
 
 /** 不含 `summary` 的叶子列基础定义（供汇总上下文引用，避免类型循环递归）。 */
@@ -39,6 +41,8 @@ export type TableColumnGroup<RecordType = Record<string, unknown>> = Omit<
   'children' | 'key'
 > & {
   key?: TableColumnKey;
+  /** 锁定此分组及其当前子列的位置，保留已保存的分组归属。默认关闭。 */
+  lockPosition?: boolean;
   children: readonly TableColumn<RecordType>[];
 };
 

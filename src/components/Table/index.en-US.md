@@ -10,9 +10,9 @@ An enhanced wrapper around Ant Design Table featuring live column resizing, colu
 
 ## Demos
 
-<code src="./demo/basic.tsx" title="Resize, sort, and reorder columns" description="Drag a header’s right edge to resize it, click Name to sort rows, or drag a column header directly to move it."></code>
+<code src="./demo/basic.tsx" title="Resize, sort, and reorder columns" description="Drag a header’s right edge to resize it, click Name to sort rows, or drag headers to reorder; the Status column sets lockPosition: true to lock its position."></code>
 
-<code src="./demo/column-group.tsx" title="Grouped resize, parent swap & nesting into groups" description="Resize leaf columns in real time (parent groups resize with them; press Esc to cancel), switch drag modes for parent-group swapping or nesting leaves into other groups, and customize rules with canDrop."></code>
+<code src="./demo/column-group.tsx" title="Grouped resize, parent swap & nesting into groups" description="Resize leaf columns in real time (parent groups resize with them; press Esc to cancel), switch drag modes for parent-group swapping or nesting leaves into other groups, and compare group-level lockPosition: true with custom canDrop rules."></code>
 
 <code src="./demo/row-drag.tsx" title="Flat & tree row drag sorting" description="No drag handle column — hovering rows reveals move or not-allowed cursor. Supports real-time vertical sorting in flat mode and subtree nesting with auto-expand in tree mode, alongside column resize and column drag."></code>
 
@@ -24,28 +24,30 @@ An enhanced wrapper around Ant Design Table featuring live column resizing, colu
 
 Inherits all props from [Ant Design Table](https://ant.design/components/table#api), with the following extensions:
 
-| Prop                | Description                                                                                      | Type                                | Default     |
-| ------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------- | ----------- |
-| prefixCls           | Custom component CSS prefix                                                                      | `string`                            | `htd-table` |
-| columnResize        | Resize columns from the header edge. Set `resizable: false` on a column to disable it.           | `boolean`                           | `false`     |
-| columnDrag          | Enable header drag reordering; pass options to enable `sibling` / `tree` modes and custom rules. | `boolean \| ColumnDragOptions`      | `false`     |
-| rowDrag             | Enable handle-less row drag sorting; pass options for `tree` mode and custom rules.              | `boolean \| RowDragOptions`         | `false`     |
-| onRowDragEnd        | Called when a row drop commits, providing the immutable `nextDataSource`.                        | `(event: RowDragEndEvent) => void`  | —           |
-| summaryConfig       | Declarative column-aligned summary bar config; native `summary` takes precedence when provided.  | `boolean \| TableSummaryConfig`     | —           |
-| columnState         | Controlled column state in display order; supports `parentKey` for dynamic group membership.     | `TableColumnState`                  | —           |
-| defaultColumnState  | Initial uncontrolled column state.                                                               | `TableColumnState`                  | —           |
-| onColumnStateChange | Called when a resize, reorder, or group change is committed.                                     | `(state: TableColumnState) => void` | —           |
+| Prop                | Description                                                                                                                                                    | Type                                | Default     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ----------- |
+| prefixCls           | Custom component CSS prefix                                                                                                                                    | `string`                            | `htd-table` |
+| columnResize        | Resize columns from the header edge. Set `resizable: false` on a column to disable it.                                                                         | `boolean`                           | `false`     |
+| columnDrag          | Enable header drag reordering. Set `lockPosition: true` on a column or group to lock its position; pass options for `sibling` / `tree` modes and custom rules. | `boolean \| ColumnDragOptions`      | `false`     |
+| rowDrag             | Enable handle-less row drag sorting; pass options for `tree` mode and custom rules.                                                                            | `boolean \| RowDragOptions`         | `false`     |
+| onRowDragEnd        | Called when a row drop commits, providing the immutable `nextDataSource`.                                                                                      | `(event: RowDragEndEvent) => void`  | —           |
+| summaryConfig       | Declarative column-aligned summary bar config; native `summary` takes precedence when provided.                                                                | `boolean \| TableSummaryConfig`     | —           |
+| columnState         | Controlled column state in display order; supports `parentKey` for dynamic group membership.                                                                   | `TableColumnState`                  | —           |
+| defaultColumnState  | Initial uncontrolled column state.                                                                                                                             | `TableColumnState`                  | —           |
+| onColumnStateChange | Called when a resize, reorder, or group change is committed.                                                                                                   | `(state: TableColumnState) => void` | —           |
 
 ### ColumnDragOptions
 
-| Prop            | Description                                                                                     | Type                                      | Default        |
-| --------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------- |
-| mode            | Preset drag mode: `same-group`, `sibling` (parent group swap), or `tree` (nest into groups).    | `'same-group' \| 'sibling' \| 'tree'`     | `'same-group'` |
-| maxDepth        | Maximum allowed header nesting depth.                                                           | `number`                                  | `Infinity`     |
-| allowEmptyGroup | Whether dragging out the last visible child of a group is allowed.                              | `boolean`                                 | `false`        |
-| canDrag         | Custom predicate controlling whether a header node can start dragging.                          | `(node: ColumnDragNode) => boolean`       | —              |
-| canDrop         | Custom predicate controlling whether `source` can drop on `target` (`before`/`after`/`inside`). | `(context: ColumnDropContext) => boolean` | —              |
-| onDragEnd       | Called after a drop commits a new column state.                                                 | `(context: ColumnDropContext) => void`    | —              |
+Set `lockPosition: true` on a column or group to lock its position in the current layout. Saved column order and group membership are preserved. A locked group locks all its current children. Locking a single child prevents dragging the whole group, but the group can still accept drops that leave the child in place. The default is `false`.
+
+| Prop            | Description                                                                                                                               | Type                                      | Default        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------- |
+| mode            | Preset drag mode: `same-group`, `sibling` (parent group swap), or `tree` (nest into groups).                                              | `'same-group' \| 'sibling' \| 'tree'`     | `'same-group'` |
+| maxDepth        | Maximum allowed header nesting depth.                                                                                                     | `number`                                  | `Infinity`     |
+| allowEmptyGroup | Whether dragging out the last visible child of a group is allowed.                                                                        | `boolean`                                 | `false`        |
+| canDrag         | Custom predicate controlling whether a header node can start dragging (runs after `fixed` and column `lockPosition: true`).               | `(node: ColumnDragNode) => boolean`       | —              |
+| canDrop         | Custom predicate controlling whether `source` can drop on `target` (`before`/`after`/`inside`; cannot bypass `lockPosition: true` locks). | `(context: ColumnDropContext) => boolean` | —              |
+| onDragEnd       | Called after a drop commits a new column state.                                                                                           | `(context: ColumnDropContext) => void`    | —              |
 
 ### RowDragOptions
 

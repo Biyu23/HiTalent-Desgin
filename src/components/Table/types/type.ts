@@ -205,7 +205,7 @@ export interface ColumnDragOptions<RecordType = Record<string, unknown>> {
   maxDepth?: number;
   /** 是否允许移出某个分组的最后一列；默认 `false`，避免分组意外消失。 */
   allowEmptyGroup?: boolean;
-  /** 自定义哪些节点允许发起拖拽（在组件内置非固定列约束之后执行）。 */
+  /** 自定义哪些节点允许发起拖拽，固定列和位置锁定的列优先遵循内置约束。 */
   canDrag?: (node: ColumnDragNode<RecordType>) => boolean;
   /**
    * 自定义落点判定：决定 `source` 能否以 `before` / `after` / `inside` 落到 `target`。
@@ -241,7 +241,7 @@ export interface TableProps<RecordType = Record<string, unknown>>
   prefixCls?: string;
   /** 启用叶子列宽度调整。 */
   columnResize?: boolean;
-  /** 启用列拖拽排序；传对象可切换 `sibling` / `tree` 模式并自定义拖拽规则。 */
+  /** 启用列拖拽排序。单列或分组可设 `lockPosition: true` 锁定当前位置。 */
   columnDrag?: boolean | ColumnDragOptions<RecordType>;
   /** 启用行拖拽排序（无手柄，移入行显示可拖状态）；传对象可开启 `tree` 模式与自定义规则。 */
   rowDrag?: boolean | RowDragOptions<RecordType>;
